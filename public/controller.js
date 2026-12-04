@@ -8,6 +8,7 @@ const joinError = document.getElementById('join-error');
 
 const hudColorBadge = document.getElementById('hud-color-badge');
 const hudNickname = document.getElementById('hud-nickname');
+const hudWeaponBadge = document.getElementById('hud-weapon-badge');
 const hpFill = document.getElementById('hp-fill');
 const hpText = document.getElementById('hp-text');
 
@@ -33,6 +34,15 @@ document.addEventListener('gesturestart', (e) => { e.preventDefault(); });
 joinBtn.addEventListener('click', attemptJoin);
 nicknameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') attemptJoin(); });
 
+function resetWeaponBadge() {
+    if (hudWeaponBadge) {
+        hudWeaponBadge.textContent = 'STANDARD';
+        hudWeaponBadge.style.color = '#8b949e';
+        hudWeaponBadge.style.borderColor = '#30363d';
+        hudWeaponBadge.style.background = 'rgba(22, 27, 34, 0.8)';
+    }
+}
+
 function updateHpHud(hp) {
     const clamped = Math.max(0, Math.min(100, Math.round(hp)));
     if (hpFill) hpFill.style.width = `${clamped}%`;
@@ -53,6 +63,7 @@ function attemptJoin() {
             joystickKnob.style.backgroundColor = playerInfo.color;
             fireBtn.style.backgroundColor = playerInfo.color;
             updateHpHud(100);
+            resetWeaponBadge();
 
             if (inputInterval) clearInterval(inputInterval);
             inputInterval = setInterval(() => {
@@ -71,6 +82,38 @@ function attemptJoin() {
 
 socket.on('game:started', () => {
     updateHpHud(100);
+    resetWeaponBadge();
+});
+
+socket.on('player:status', (data) => {
+    if (!data) return;
+    updateHpHud(data.hp);
+
+    if (hudWeaponBadge) {
+        if (data.weapon === 'laser') {
+            hudWeaponBadge.textContent = `LASER [${data.weaponAmmo}]`;
+            hudWeaponBadge.style.color = '#ff2a85';
+            hudWeaponBadge.style.borderColor = '#ff2a85';
+            hudWeaponBadge.style.background = 'rgba(255, 42, 133, 0.15)';
+        } else if (data.rapidTimer > 0) {
+            hudWeaponBadge.textContent = 'RAPID FIRE';
+            hudWeaponBadge.style.color = '#ffbe0b';
+            hudWeaponBadge.style.borderColor = '#ffbe0b';
+            hudWeaponBadge.style.background = 'rgba(255, 190, 11, 0.15)';
+        } else {
+            resetWeaponBadge();
+        }
+    }
+
+    if (data.weapon === 'laser' || data.rapidTimer > 0) {
+        if (navigator.vibrate) {
+            try {
+                navigator.vibrate(40);
+            } catch (e) {
+                // ignore vibration permission blocks
+            }
+        }
+    }
 });
 
 socket.on('player:damaged', (data) => {

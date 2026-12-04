@@ -231,6 +231,18 @@ body {
     cursor: not-allowed;
 }
 
+.weapon-badge {
+    font-size: 0.75rem;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(22, 27, 34, 0.8);
+    border: 1px solid #30363d;
+    color: #8b949e;
+    letter-spacing: 1px;
+    margin-left: 0.5rem;
+}
+
 .btn-secondary {
 /* ================================================= */
 /* ARENA SCREEN & SCOREBOARD STYLES                  */
