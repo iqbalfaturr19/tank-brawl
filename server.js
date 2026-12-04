@@ -2,8 +2,8 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const os = require('os');
-const path = require('path');
 const QRCode = require('qrcode');
+const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
@@ -13,208 +13,196 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.static(path.join(__dirname, 'public')));
 
+app.get('/controller', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'controller.html'));
+});
+
 // ============================================================================
 // ARENA & GAME CONSTANTS
 // ============================================================================
 
 const ARENA_WIDTH = 1040;
 const ARENA_HEIGHT = 640;
-const COLS = 13;
-const ROWS = 8;
 const CELL_SIZE = 80;
-const WALL_THICKNESS = 6;
+const COLS = Math.floor(ARENA_WIDTH / CELL_SIZE);   // 13
+const ROWS = Math.floor(ARENA_HEIGHT / CELL_SIZE);  // 8
 
-const TANK_RADIUS = 16;
-const TANK_SPEED = 150;
-const TURN_SPEED = 8.5;
+const TANK_RADIUS = 18;
+const TANK_SPEED = 165;
+const TANK_TURN_SPEED = 4.2;
+const MAX_HP = 100;
 
-const BULLET_RADIUS = 4;
-const BULLET_SPEED = 360;
-const BULLET_DAMAGE = 25;
-const FIRE_COOLDOWN = 0.45;
-const RAPID_FIRE_COOLDOWN = 0.18;
-const MAX_ACTIVE_BULLETS = 5;
-const RAPID_MAX_BULLETS = 10;
-const MAX_BULLET_BOUNCES = 5;
-const BULLET_LIFETIME = 6.0;
-const SELF_HIT_GRACE = 0.15;
+const MAX_AMMO = 5;
+const RELOAD_DURATION = 1.6; // detik per 1 peluru (nambah 1 per 1)
+const SHOOT_COOLDOWN = 0.22;
 
-const CRATE_RADIUS = 16;
-const CRATE_SPAWN_INTERVAL = 7.0;
-const MAX_CRATES = 3;
+const BULLET_SPEED = 390;
+const BULLET_RADIUS = 5;
+const BULLET_DAMAGE = 34;
+const BULLET_MAX_BOUNCES = 3;
+const BULLET_LIFE = 4.5;
 
-const LASER_CHARGE_TIME = 0.3;
-const LASER_MAX_LENGTH = 900;
-const LASER_MAX_BOUNCES = 3;
-const LASER_DAMAGE = 45;
-
-const COLOR_PALETTE = [
-  { name: 'Cyan', hex: '#00f5d4' },
-  { name: 'Neon Pink', hex: '#ff2a85' },
-  { name: 'Lime', hex: '#aacc00' },
-  { name: 'Amber', hex: '#ffbe0b' },
-  { name: 'Violet', hex: '#9b5de5' },
-  { name: 'Coral', hex: '#ff6b6b' },
-  { name: 'Sky', hex: '#3a86ff' },
-  { name: 'Mint', hex: '#06d6a0' }
+const TANK_COLORS = [
+  '#06d6a0', // Teal / Mint
+  '#ef476f', // Coral Red
+  '#3a86ff', // Royal Blue
+  '#ffd166', // Amber Yellow
+  '#9b5de5', // Violet
+  '#f77f00', // Orange
+  '#00bbf9', // Cyan
+  '#8ac926'  // Lime Green
 ];
 
 // ============================================================================
-// GAME STATE
+// SERVER STATE
 // ============================================================================
 
-const players = new Map();
-let hostSocketId = null;
 let gameState = 'lobby'; // 'lobby' | 'playing' | 'round_over'
-
 let mazeWalls = [];
+let players = new Map(); // id -> player/tank object
 let bullets = [];
-let explosions = [];
 let crates = [];
 let laserBeams = [];
-let crateSpawnTimer = 0;
-let roundWinner = null;
-let roundOverTimer = 0;
+let explosions = [];
 
-function assignAvailableColor() {
-  const usedColors = new Set([...players.values()].map(p => p.color));
-  for (const c of COLOR_PALETTE) {
-    if (!usedColors.has(c.hex)) return c.hex;
-  }
-  return COLOR_PALETTE[0].hex;
-}
+let botCounter = 0;
+let crateSpawnTimer = 3.0;
+let roundOverTimeout = null;
+let joinUrlCache = `http://localhost:${PORT}/controller`;
+let qrDataUrlCache = '';
 
-function getLocalIP() {
-  if (process.env.HOST_IP) return process.env.HOST_IP;
+// ============================================================================
+// NETWORK / QR HELPER
+// ============================================================================
+
+function getLocalIpAddress() {
+  if (process.env.HOST_IP) return process.env.HOST_IP.trim();
 
   const interfaces = os.networkInterfaces();
+  const virtualPattern = /vethernet|wsl|vmware|virtualbox|vbox|docker|hyper-v|loopback|tailscale|zerotier|hamachi|openvpn|wireguard|warp|tun|tap/i;
   const candidates = [];
 
-  for (const [name, list] of Object.entries(interfaces)) {
-    for (const iface of list || []) {
-      if (iface.family !== 'IPv4' || iface.internal) continue;
-      if (iface.netmask === '255.255.255.255') continue;
+  for (const [name, addrs] of Object.entries(interfaces)) {
+    if (!addrs || virtualPattern.test(name)) continue;
 
-      const isWifi = /wi-?fi|wlan|wireless/i.test(name);
-      const isPrivateLan = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(iface.address);
-      const priority = (isWifi ? 10 : 0) + (isPrivateLan ? 5 : 0);
+    for (const iface of addrs) {
+      if (iface.family === 'IPv4' && !iface.internal) {
+        // Abaikan adapter tunnel/VPN (/32) seperti Ethernet 2 (255.255.255.255)
+        if (iface.netmask === '255.255.255.255') continue;
 
-      candidates.push({ address: iface.address, priority });
+        let priority = 0;
+        if (/wi-?fi|wlan|wireless/i.test(name)) priority += 10;
+        else if (/ethernet/i.test(name)) priority += 5;
+
+        if (
+          iface.address.startsWith('192.168.') ||
+          iface.address.startsWith('10.') ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(iface.address)
+        ) {
+          priority += 3;
+        }
+
+        candidates.push({ address: iface.address, priority });
+      }
     }
   }
 
   candidates.sort((a, b) => b.priority - a.priority);
-  return candidates[0]?.address || '127.0.0.1';
+  return candidates.length > 0 ? candidates[0].address : 'localhost';
 }
 
-function emitSfx(type) {
-  if (hostSocketId) {
-    io.to(hostSocketId).emit('game:sfx', { type });
-  }
-}
-
-function emitPlayerStatus(p) {
-  if (!p.isBot) {
-    io.to(p.id).emit('player:status', {
-      hp: p.hp,
-      weapon: p.weapon,
-      weaponAmmo: p.weaponAmmo,
-      rapidTimer: p.rapidTimer
+async function initJoinInfo() {
+  const ip = getLocalIpAddress();
+  joinUrlCache = `http://${ip}:${PORT}/controller`;
+  try {
+    qrDataUrlCache = await QRCode.toDataURL(joinUrlCache, {
+      margin: 1,
+      width: 220,
+      color: { dark: '#181d11', light: '#f4ebd9' }
     });
+  } catch (err) {
+    console.error('QR generation failed:', err);
   }
 }
 
 // ============================================================================
-// PROCEDURAL MAZE & SPAWNING
+// PROCEDURAL BATTLEFIELD BARRICADE GENERATOR
 // ============================================================================
 
-function generateMaze() {
-  const grid = [];
-  for (let r = 0; r < ROWS; r++) {
-    const row = [];
-    for (let c = 0; c < COLS; c++) {
-      row.push({ r, c, visited: false, walls: { top: true, right: true, bottom: true, left: true } });
+function makeWallSegment(x1, y1, x2, y2, material = 'stone') {
+  const isHorizontal = Math.abs(y2 - y1) < 1;
+  return {
+    x1,
+    y1,
+    x2,
+    y2,
+    isHorizontal,
+    material,
+    minX: Math.min(x1, x2),
+    maxX: Math.max(x1, x2),
+    minY: Math.min(y1, y2),
+    maxY: Math.max(y1, y2)
+  };
+}
+
+function generateBattlefieldBarricades() {
+  const segments = [
+    makeWallSegment(0, 0, ARENA_WIDTH, 0, 'stone'),
+    makeWallSegment(0, ARENA_HEIGHT, ARENA_WIDTH, ARENA_HEIGHT, 'stone'),
+    makeWallSegment(0, 0, 0, ARENA_HEIGHT, 'stone'),
+    makeWallSegment(ARENA_WIDTH, 0, ARENA_WIDTH, ARENA_HEIGHT, 'stone')
+  ];
+
+  // Candidate interior grid intersections (80px grid, leaving outer perimeter open)
+  const anchors = [];
+  for (let c = 2; c <= COLS - 2; c++) {
+    for (let r = 2; r <= ROWS - 2; r++) {
+      anchors.push({ x: c * CELL_SIZE, y: r * CELL_SIZE });
     }
-    grid.push(row);
   }
 
-  const stack = [];
-  const startCell = grid[0][0];
-  startCell.visited = true;
-  stack.push(startCell);
+  // Shuffle candidate anchors
+  for (let i = anchors.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [anchors[i], anchors[j]] = [anchors[j], anchors[i]];
+  }
 
-  while (stack.length > 0) {
-    const current = stack[stack.length - 1];
-    const neighbors = [];
-    const { r, c } = current;
+  const placedAnchors = [];
+  const targetClusters = 7 + Math.floor(Math.random() * 4); // 7 to 10 cover structures
 
-    const candidateDirs = [
-      { dr: -1, dc: 0, wall: 'top', oppWall: 'bottom', nr: r - 1, nc: c },
-      { dr: 0, dc: 1, wall: 'right', oppWall: 'left', nr: r, nc: c + 1 },
-      { dr: 1, dc: 0, wall: 'bottom', oppWall: 'top', nr: r + 1, nc: c },
-      { dr: 0, dc: -1, wall: 'left', oppWall: 'right', nr: r, nc: c - 1 }
-    ];
+  for (const pt of anchors) {
+    if (placedAnchors.length >= targetClusters) break;
 
-    for (const d of candidateDirs) {
-      if (d.nr >= 0 && d.nr < ROWS && d.nc >= 0 && d.nc < COLS) {
-        if (!grid[d.nr][d.nc].visited) neighbors.push(d);
-      }
-    }
+    // Keep at least 155px between cluster centers so flanking lanes stay wide
+    const tooClose = placedAnchors.some(a => Math.hypot(a.x - pt.x, a.y - pt.y) < 155);
+    if (tooClose) continue;
 
-    if (neighbors.length > 0) {
-      const nextDir = neighbors[Math.floor(Math.random() * neighbors.length)];
-      const nextCell = grid[nextDir.nr][nextDir.nc];
-      current.walls[nextDir.wall] = false;
-      nextCell.walls[nextDir.oppWall] = false;
-      nextCell.visited = true;
-      stack.push(nextCell);
+    placedAnchors.push(pt);
+
+    const material = Math.random() < 0.5 ? 'sandbag' : 'stone';
+    const shapeRoll = Math.random();
+    const len = Math.random() < 0.55 ? 80 : 120;
+
+    if (shapeRoll < 0.34) {
+      const x1 = Math.max(80, pt.x - len / 2);
+      const x2 = Math.min(ARENA_WIDTH - 80, pt.x + len / 2);
+      segments.push(makeWallSegment(x1, pt.y, x2, pt.y, material));
+    } else if (shapeRoll < 0.68) {
+      const y1 = Math.max(80, pt.y - len / 2);
+      const y2 = Math.min(ARENA_HEIGHT - 80, pt.y + len / 2);
+      segments.push(makeWallSegment(pt.x, y1, pt.x, y2, material));
     } else {
-      stack.pop();
-    }
-  }
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const dirY = Math.random() < 0.5 ? 1 : -1;
+      const arm = 80;
+      const endX = Math.max(80, Math.min(ARENA_WIDTH - 80, pt.x + dirX * arm));
+      const endY = Math.max(80, Math.min(ARENA_HEIGHT - 80, pt.y + dirY * arm));
 
-  const interiorWalls = [];
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      if (r > 0 && grid[r][c].walls.top) interiorWalls.push({ r, c, wall: 'top' });
-      if (c < COLS - 1 && grid[r][c].walls.right) interiorWalls.push({ r, c, wall: 'right' });
-    }
-  }
-
-  const removeCount = Math.floor(interiorWalls.length * 0.20);
-  for (let i = 0; i < removeCount; i++) {
-    if (interiorWalls.length === 0) break;
-    const index = Math.floor(Math.random() * interiorWalls.length);
-    const iw = interiorWalls.splice(index, 1)[0];
-    const cell = grid[iw.r][iw.c];
-    if (iw.wall === 'top') {
-      cell.walls.top = false;
-      grid[iw.r - 1][iw.c].walls.bottom = false;
-    } else if (iw.wall === 'right') {
-      cell.walls.right = false;
-      grid[iw.r][iw.c + 1].walls.left = false;
-    }
-  }
-
-  const segments = [];
-  const halfT = WALL_THICKNESS / 2;
-
-  segments.push({ x1: 0, y1: 0, x2: ARENA_WIDTH, y2: 0, isHorizontal: true, minX: 0, maxX: ARENA_WIDTH, minY: -halfT, maxY: halfT });
-  segments.push({ x1: 0, y1: ARENA_HEIGHT, x2: ARENA_WIDTH, y2: ARENA_HEIGHT, isHorizontal: true, minX: 0, maxX: ARENA_WIDTH, minY: ARENA_HEIGHT - halfT, maxY: ARENA_HEIGHT + halfT });
-  segments.push({ x1: 0, y1: 0, x2: 0, y2: ARENA_HEIGHT, isHorizontal: false, minX: -halfT, maxX: halfT, minY: 0, maxY: ARENA_HEIGHT });
-  segments.push({ x1: ARENA_WIDTH, y1: 0, x2: ARENA_WIDTH, y2: ARENA_HEIGHT, isHorizontal: false, minX: ARENA_WIDTH - halfT, maxX: ARENA_WIDTH + halfT, minY: 0, maxY: ARENA_HEIGHT });
-
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const cell = grid[r][c];
-      const x = c * CELL_SIZE;
-      const y = r * CELL_SIZE;
-
-      if (r > 0 && cell.walls.top) {
-        segments.push({ x1: x, y1: y, x2: x + CELL_SIZE, y2: y, isHorizontal: true, minX: x, maxX: x + CELL_SIZE, minY: y - halfT, maxY: y + halfT });
+      if (Math.abs(endX - pt.x) >= 40) {
+        segments.push(makeWallSegment(pt.x, pt.y, endX, pt.y, material));
       }
-      if (c > 0 && cell.walls.left) {
-        segments.push({ x1: x, y1: y, x2: x, y2: y + CELL_SIZE, isHorizontal: false, minX: x - halfT, maxX: x + halfT, minY: y, maxY: y + CELL_SIZE });
+      if (Math.abs(endY - pt.y) >= 40) {
+        segments.push(makeWallSegment(pt.x, pt.y, pt.x, endY, material));
       }
     }
   }
@@ -222,151 +210,44 @@ function generateMaze() {
   mazeWalls = segments;
 }
 
-function spawnTanks(resetScores = false) {
-  const playerArray = Array.from(players.values());
-  const availableCells = [];
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      availableCells.push({ r, c });
-    }
-  }
-
-  for (let i = availableCells.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [availableCells[i], availableCells[j]] = [availableCells[j], availableCells[i]];
-  }
-
-  playerArray.forEach((p, index) => {
-    const cell = availableCells[index % availableCells.length];
-    p.x = cell.c * CELL_SIZE + CELL_SIZE / 2;
-    p.y = cell.r * CELL_SIZE + CELL_SIZE / 2;
-    p.angle = Math.random() * Math.PI * 2;
-    p.turretAngle = p.angle;
-    p.hp = 100;
-    p.maxHp = 100;
-    p.alive = true;
-    p.score = resetScores ? 0 : (p.score || 0);
-    p.fireCooldown = 0;
-    p.recoilOffset = 0;
-    p.weapon = 'normal';
-    p.weaponAmmo = 0;
-    p.rapidTimer = 0;
-    p.laserChargeTimer = 0;
-    p.laserAimAngle = p.angle;
-    p.aiTimer = Math.random() * 0.25;
-    emitPlayerStatus(p);
-  });
-}
-
-function startNewRound(resetScores = false) {
-  gameState = 'playing';
-  roundWinner = null;
-  roundOverTimer = 0;
-  bullets = [];
-  explosions = [];
-  crates = [];
-  laserBeams = [];
-  crateSpawnTimer = 2.0; // First crate appears shortly after round starts
-  generateMaze();
-  spawnTanks(resetScores);
-  io.emit('game:started', { gameState, mazeWalls });
-}
-
-function spawnCrate() {
-  if (crates.length >= MAX_CRATES) return;
-
-  const occupiedCells = new Set();
-  for (const c of crates) {
-    occupiedCells.add(`${Math.floor(c.y / CELL_SIZE)},${Math.floor(c.x / CELL_SIZE)}`);
-  }
-  for (const p of players.values()) {
-    if (p.alive) {
-      occupiedCells.add(`${Math.floor(p.y / CELL_SIZE)},${Math.floor(p.x / CELL_SIZE)}`);
-    }
-  }
-
-  const freeCells = [];
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      if (!occupiedCells.has(`${r},${c}`)) {
-        freeCells.push({ r, c });
-      }
-    }
-  }
-
-  if (freeCells.length === 0) return;
-
-  const cell = freeCells[Math.floor(Math.random() * freeCells.length)];
-  const types = ['laser', 'rapid', 'repair'];
-  const type = types[Math.floor(Math.random() * types.length)];
-
-  crates.push({
-    id: `crate_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    x: cell.c * CELL_SIZE + CELL_SIZE / 2,
-    y: cell.r * CELL_SIZE + CELL_SIZE / 2,
-    type
-  });
-}
-
 // ============================================================================
-// GEOMETRY, PHYSICS & AI HELPERS
+// COLLISION & RAYCAST HELPERS
 // ============================================================================
 
-function normalizeAngle(a) {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
+function circleHitsWall(cx, cy, radius, wall, extraPad = 7) {
+  const closestX = Math.max(wall.minX, Math.min(cx, wall.maxX));
+  const closestY = Math.max(wall.minY, Math.min(cy, wall.maxY));
+  const dist = Math.hypot(cx - closestX, cy - closestY);
+  return dist < radius + extraPad;
 }
 
-function stepAngle(current, target, maxDelta) {
-  const diff = normalizeAngle(target - current);
-  if (Math.abs(diff) <= maxDelta) return target;
-  return normalizeAngle(current + Math.sign(diff) * maxDelta);
-}
-
-function resolveCircleWallCollisions(entity, radius, walls) {
-  for (let iter = 0; iter < 3; iter++) {
-    for (const w of walls) {
-      const cx = Math.max(w.minX, Math.min(entity.x, w.maxX));
-      const cy = Math.max(w.minY, Math.min(entity.y, w.maxY));
-      const dx = entity.x - cx;
-      const dy = entity.y - cy;
-      const distSq = dx * dx + dy * dy;
-
-      if (distSq < radius * radius && distSq > 0) {
-        const dist = Math.sqrt(distSq);
-        const overlap = radius - dist;
-        entity.x += (dx / dist) * overlap;
-        entity.y += (dy / dist) * overlap;
-      } else if (distSq === 0) {
-        if (w.isHorizontal) {
-          entity.y += (entity.y < (w.minY + w.maxY) / 2) ? -1 : 1;
-        } else {
-          entity.x += (entity.x < (w.minX + w.maxX) / 2) ? -1 : 1;
-        }
-      }
-    }
-  }
-}
-
-function circleIntersectsAnyWall(x, y, radius, walls) {
-  for (const w of walls) {
-    const cx = Math.max(w.minX, Math.min(x, w.maxX));
-    const cy = Math.max(w.minY, Math.min(y, w.maxY));
-    const dx = x - cx;
-    const dy = y - cy;
-    if (dx * dx + dy * dy < radius * radius) {
-      return true;
-    }
+function positionHitsAnyWall(cx, cy, radius, extraPad = 7) {
+  for (const w of mazeWalls) {
+    if (circleHitsWall(cx, cy, radius, w, extraPad)) return true;
   }
   return false;
 }
 
-function raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2) {
-  const v1x = ox - x1;
-  const v1y = oy - y1;
-  const v2x = x2 - x1;
-  const v2y = y2 - y1;
+function findSafeSpawnPoint(existingPoints) {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const x = 55 + Math.random() * (ARENA_WIDTH - 110);
+    const y = 55 + Math.random() * (ARENA_HEIGHT - 110);
+
+    if (positionHitsAnyWall(x, y, TANK_RADIUS, 16)) continue;
+
+    const tooCloseToOther = existingPoints.some(p => Math.hypot(p.x - x, p.y - y) < 120);
+    if (tooCloseToOther) continue;
+
+    return { x, y };
+  }
+  return { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
+}
+
+function rayIntersectSegment(ox, oy, dx, dy, wall) {
+  const v1x = ox - wall.x1;
+  const v1y = oy - wall.y1;
+  const v2x = wall.x2 - wall.x1;
+  const v2y = wall.y2 - wall.y1;
   const v3x = -dy;
   const v3y = dx;
 
@@ -382,572 +263,627 @@ function raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2) {
   return null;
 }
 
-function segmentIntersectsCircle(x1, y1, x2, y2, cx, cy, r) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const lenSq = dx * dx + dy * dy;
-  let t = 0;
-  if (lenSq > 0) {
-    t = Math.max(0, Math.min(1, ((cx - x1) * dx + (cy - y1) * dy) / lenSq));
-  }
-  const projX = x1 + t * dx;
-  const projY = y1 + t * dy;
-  const distSq = (cx - projX) * (cx - projX) + (cy - projY) * (cy - projY);
-  return distSq <= r * r;
+function pointToSegmentDistance(px, py, x1, y1, x2, y2) {
+  const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+  if (l2 === 0) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
 }
 
-function hasLineOfSight(x1, y1, x2, y2, walls) {
+function hasLineOfSight(x1, y1, x2, y2) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dist = Math.hypot(dx, dy);
-  if (dist < 1e-5) return true;
-
+  if (dist < 1) return true;
   const ux = dx / dist;
   const uy = dy / dist;
 
-  for (const w of walls) {
-    const t = raySegmentIntersect(x1, y1, ux, uy, w.x1, w.y1, w.x2, w.y2);
-    if (t !== null && t < dist) {
+  for (const w of mazeWalls) {
+    const hitDist = rayIntersectSegment(x1, y1, ux, uy, w);
+    if (hitDist !== null && hitDist < dist) {
       return false;
     }
   }
   return true;
 }
 
-function getNextBfsWaypoint(startX, startY, targetX, targetY, walls) {
-  const startC = Math.max(0, Math.min(COLS - 1, Math.floor(startX / CELL_SIZE)));
-  const startR = Math.max(0, Math.min(ROWS - 1, Math.floor(startY / CELL_SIZE)));
-  const targetC = Math.max(0, Math.min(COLS - 1, Math.floor(targetX / CELL_SIZE)));
-  const targetR = Math.max(0, Math.min(ROWS - 1, Math.floor(targetY / CELL_SIZE)));
+// ============================================================================
+// PLAYER / BOT MANAGEMENT & ROUND LIFECYCLE
+// ============================================================================
 
-  if (startR === targetR && startC === targetC) {
-    return { x: targetX, y: targetY };
+function getAvailableColor() {
+  const used = new Set(Array.from(players.values()).map(p => p.color));
+  for (const c of TANK_COLORS) {
+    if (!used.has(c)) return c;
   }
-
-  const visited = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
-  const queue = [{ r: startR, c: startC, firstStep: null }];
-  visited[startR][startC] = true;
-
-  const dirs = [
-    { dr: -1, dc: 0 },
-    { dr: 1, dc: 0 },
-    { dr: 0, dc: -1 },
-    { dr: 0, dc: 1 }
-  ];
-
-  while (queue.length > 0) {
-    const curr = queue.shift();
-    const currX = curr.c * CELL_SIZE + CELL_SIZE / 2;
-    const currY = curr.r * CELL_SIZE + CELL_SIZE / 2;
-
-    for (const d of dirs) {
-      const nr = curr.r + d.dr;
-      const nc = curr.c + d.dc;
-      if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || visited[nr][nc]) continue;
-
-      const nextX = nc * CELL_SIZE + CELL_SIZE / 2;
-      const nextY = nr * CELL_SIZE + CELL_SIZE / 2;
-
-      if (!hasLineOfSight(currX, currY, nextX, nextY, walls)) continue;
-
-      visited[nr][nc] = true;
-      const step = curr.firstStep || { r: nr, c: nc };
-
-      if (nr === targetR && nc === targetC) {
-        return {
-          x: step.c * CELL_SIZE + CELL_SIZE / 2,
-          y: step.r * CELL_SIZE + CELL_SIZE / 2
-        };
-      }
-
-      queue.push({ r: nr, c: nc, firstStep: step });
-    }
-  }
-
-  return { x: targetX, y: targetY };
+  return TANK_COLORS[players.size % TANK_COLORS.length];
 }
 
-function updateBotAI(bot, dt) {
-  bot.aiTimer -= dt;
-  if (bot.aiTimer > 0) return;
-  bot.aiTimer = 0.25;
-
-  let target = null;
-  let targetIsCrate = false;
-
-  // Seek crates if injured or unbuffed
-  if (crates.length > 0 && (bot.hp < 70 || (bot.weapon === 'normal' && bot.rapidTimer <= 0))) {
-    let bestCrateDist = Infinity;
-    for (const c of crates) {
-      const d = Math.hypot(c.x - bot.x, c.y - bot.y);
-      if (d < bestCrateDist) {
-        bestCrateDist = d;
-        target = c;
-        targetIsCrate = true;
-      }
+function createTankUnit({ id, name, isBot }) {
+  return {
+    id,
+    name,
+    isBot,
+    color: getAvailableColor(),
+    score: 0,
+    x: ARENA_WIDTH / 2,
+    y: ARENA_HEIGHT / 2,
+    angle: 0,
+    turretAngle: 0,
+    alive: true,
+    hp: MAX_HP,
+    maxHp: MAX_HP,
+    ammo: MAX_AMMO,
+    maxAmmo: MAX_AMMO,
+    reloadTimer: 0,
+    reloadDuration: RELOAD_DURATION,
+    shootCooldown: 0,
+    recoilOffset: 0,
+    weapon: 'normal',
+    rapidTimer: 0,
+    laserChargeTimer: 0,
+    laserAimAngle: 0,
+    input: {
+      moveX: 0,
+      moveY: 0,
+      aimX: 0,
+      aimY: 0,
+      hasAim: false
+    },
+    ai: {
+      wanderAngle: Math.random() * Math.PI * 2,
+      changeDirTimer: 0,
+      fireDelay: 0.4 + Math.random() * 0.5
     }
+  };
+}
+
+function getLobbyPlayersPayload() {
+  return Array.from(players.values()).map(p => ({
+    id: p.id,
+    name: p.name,
+    color: p.color,
+    isBot: p.isBot,
+    score: p.score
+  }));
+}
+
+function emitPlayerStatus(tank) {
+  if (!tank || tank.isBot) return;
+  io.to(tank.id).emit('player:status', {
+    hp: tank.hp,
+    weapon: tank.weapon,
+    weaponAmmo: tank.weapon === 'laser' ? 1 : tank.ammo,
+    rapidTimer: tank.rapidTimer
+  });
+}
+
+function startNewRound() {
+  if (roundOverTimeout) {
+    clearTimeout(roundOverTimeout);
+    roundOverTimeout = null;
   }
 
-  // Otherwise seek nearest alive enemy tank
-  if (!target) {
-    let bestEnemyDist = Infinity;
-    for (const other of players.values()) {
-      if (other.id === bot.id || !other.alive) continue;
-      const d = Math.hypot(other.x - bot.x, other.y - bot.y);
-      if (d < bestEnemyDist) {
-        bestEnemyDist = d;
-        target = other;
-        targetIsCrate = false;
-      }
-    }
+  generateBattlefieldBarricades();
+  bullets = [];
+  crates = [];
+  laserBeams = [];
+  explosions = [];
+  crateSpawnTimer = 2.5;
+
+  const spawnPoints = [];
+  for (const tank of players.values()) {
+    const pt = findSafeSpawnPoint(spawnPoints);
+    spawnPoints.push(pt);
+
+    const startAngle = Math.atan2(ARENA_HEIGHT / 2 - pt.y, ARENA_WIDTH / 2 - pt.x);
+    tank.x = pt.x;
+    tank.y = pt.y;
+    tank.angle = startAngle;
+    tank.turretAngle = startAngle;
+    tank.alive = true;
+    tank.hp = MAX_HP;
+    tank.maxHp = MAX_HP;
+    tank.ammo = MAX_AMMO;
+    tank.maxAmmo = MAX_AMMO;
+    tank.reloadTimer = 0;
+    tank.reloadDuration = RELOAD_DURATION;
+    tank.shootCooldown = 0.25;
+    tank.recoilOffset = 0;
+    tank.weapon = 'normal';
+    tank.rapidTimer = 0;
+    tank.laserChargeTimer = 0;
+    tank.laserAimAngle = startAngle;
+    tank.input.firing = false;
+    emitPlayerStatus(tank);
   }
 
-  if (!target) {
-    bot.input.throttle = 0;
-    bot.input.firing = false;
+  gameState = 'playing';
+  io.emit('game:started', { mazeWalls });
+}
+
+function returnToLobby() {
+  if (roundOverTimeout) {
+    clearTimeout(roundOverTimeout);
+    roundOverTimeout = null;
+  }
+  gameState = 'lobby';
+  bullets = [];
+  crates = [];
+  laserBeams = [];
+  explosions = [];
+
+  for (const p of players.values()) {
+    p.score = 0;
+  }
+
+  io.emit('game:back_to_lobby');
+  io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+}
+
+// ============================================================================
+// WEAPONS, DAMAGE & CRATES
+// ============================================================================
+
+function fireTankWeapon(tank) {
+  if (!tank || !tank.alive || gameState !== 'playing') return;
+  if (tank.shootCooldown > 0 || tank.laserChargeTimer > 0) return;
+
+  // Laser special weapon
+  if (tank.weapon === 'laser') {
+    tank.laserChargeTimer = 0.3;
+    tank.laserAimAngle = tank.turretAngle;
+    tank.shootCooldown = 0.4;
     return;
   }
 
-  const distToTarget = Math.hypot(target.x - bot.x, target.y - bot.y);
-  const directSight = hasLineOfSight(bot.x, bot.y, target.x, target.y, mazeWalls);
+  // Standard cannon shell (magazine of 5, reloads 1 by 1)
+  if (tank.ammo <= 0) return;
 
-  if (!targetIsCrate && directSight && distToTarget <= 440) {
-    const desiredAngle = Math.atan2(target.y - bot.y, target.x - bot.x);
-    bot.input.angle = desiredAngle;
-    bot.input.throttle = 0.2;
-    bot.input.firing = Math.abs(normalizeAngle(bot.turretAngle - desiredAngle)) < 0.22;
-  } else {
-    const waypoint = directSight
-      ? { x: target.x, y: target.y }
-      : getNextBfsWaypoint(bot.x, bot.y, target.x, target.y, mazeWalls);
-
-    bot.input.angle = Math.atan2(waypoint.y - bot.y, waypoint.x - bot.x);
-    bot.input.throttle = 0.95;
-    bot.input.firing = false;
+  tank.ammo -= 1;
+  if (tank.reloadTimer <= 0) {
+    tank.reloadTimer = tank.reloadDuration;
   }
+
+  tank.shootCooldown = tank.rapidTimer > 0 ? 0.1 : SHOOT_COOLDOWN;
+  tank.recoilOffset = 6;
+
+  const muzzleDist = 26;
+  const bx = tank.x + Math.cos(tank.turretAngle) * muzzleDist;
+  const by = tank.y + Math.sin(tank.turretAngle) * muzzleDist;
+
+  // Prevent instant self-collision if barrel is pressed right into a wall
+  if (positionHitsAnyWall(bx, by, BULLET_RADIUS, 3)) {
+    explosions.push({
+      x: bx,
+      y: by,
+      radius: 10,
+      color: tank.color,
+      life: 0.25
+    });
+    io.emit('game:sfx', { type: 'bounce' });
+    return;
+  }
+
+  bullets.push({
+    ownerId: tank.id,
+    color: tank.color,
+    x: bx,
+    y: by,
+    vx: Math.cos(tank.turretAngle) * BULLET_SPEED,
+    vy: Math.sin(tank.turretAngle) * BULLET_SPEED,
+    radius: BULLET_RADIUS,
+    bounces: 0,
+    life: BULLET_LIFE
+  });
+
+  io.emit('game:sfx', { type: 'shoot' });
 }
 
-function applyDamageToTank(tank, amount, impactX, impactY) {
-  tank.hp = Math.max(0, tank.hp - amount);
+function executeLaserDischarge(tank) {
+  tank.weapon = 'normal';
   emitPlayerStatus(tank);
+  tank.recoilOffset = 8;
 
-  if (!tank.isBot) {
-    io.to(tank.id).emit('player:damaged', { hp: tank.hp });
-  }
-
-  if (tank.hp <= 0) {
-    tank.alive = false;
-    explosions.push({ x: tank.x, y: tank.y, radius: 36, color: tank.color, life: 0.4 });
-    emitSfx('explosion');
-  } else {
-    explosions.push({ x: impactX, y: impactY, radius: 15, color: tank.color, life: 0.25 });
-    emitSfx('hit');
-  }
-}
-
-function fireLaserBeam(shooter) {
-  let ox = shooter.x;
-  let oy = shooter.y;
-  let dx = Math.cos(shooter.laserAimAngle);
-  let dy = Math.sin(shooter.laserAimAngle);
-  let remainingDist = LASER_MAX_LENGTH;
+  let ox = tank.x + Math.cos(tank.laserAimAngle) * 24;
+  let oy = tank.y + Math.sin(tank.laserAimAngle) * 24;
+  let dx = Math.cos(tank.laserAimAngle);
+  let dy = Math.sin(tank.laserAimAngle);
+  let remaining = 1200;
 
   const segments = [];
+  const hitTankIds = new Set();
 
-  for (let bounce = 0; bounce <= LASER_MAX_BOUNCES; bounce++) {
-    let closestT = Infinity;
+  for (let b = 0; b <= 2 && remaining > 0; b++) {
+    let closestDist = Infinity;
     let hitWall = null;
 
     for (const w of mazeWalls) {
-      const t = raySegmentIntersect(ox, oy, dx, dy, w.x1, w.y1, w.x2, w.y2);
-      if (t !== null && t > 0.5 && t < closestT) {
-        closestT = t;
+      const dist = rayIntersectSegment(ox, oy, dx, dy, w);
+      if (dist !== null && dist > 1 && dist < closestDist) {
+        closestDist = dist;
         hitWall = w;
       }
     }
 
-    if (hitWall && closestT <= remainingDist) {
-      const ex = ox + dx * closestT;
-      const ey = oy + dy * closestT;
-      segments.push({ x1: ox, y1: oy, x2: ex, y2: ey });
+    const segLen = hitWall ? Math.min(closestDist, remaining) : remaining;
+    const ex = ox + dx * segLen;
+    const ey = oy + dy * segLen;
 
+    segments.push({ x1: ox, y1: oy, x2: ex, y2: ey });
+
+    // Check enemy tanks intersecting this laser segment
+    for (const target of players.values()) {
+      if (!target.alive || target.id === tank.id || hitTankIds.has(target.id)) continue;
+      const d = pointToSegmentDistance(target.x, target.y, ox, oy, ex, ey);
+      if (d <= TANK_RADIUS + 6) {
+        hitTankIds.add(target.id);
+        damageTank(target, 75);
+      }
+    }
+
+    if (hitWall && closestDist <= remaining) {
       if (hitWall.isHorizontal) dy = -dy;
       else dx = -dx;
-
       ox = ex;
       oy = ey;
-      remainingDist -= closestT;
+      remaining -= closestDist;
     } else {
-      const ex = ox + dx * remainingDist;
-      const ey = oy + dy * remainingDist;
-      segments.push({ x1: ox, y1: oy, x2: ex, y2: ey });
       break;
     }
   }
 
-  // Hit detection along laser segments
-  const hitTankIds = new Set();
-  segments.forEach((seg, segIndex) => {
-    for (const t of players.values()) {
-      if (!t.alive || hitTankIds.has(t.id)) continue;
-      if (t.id === shooter.id && segIndex === 0) continue; // Grace on initial segment
-
-      if (segmentIntersectsCircle(seg.x1, seg.y1, seg.x2, seg.y2, t.x, t.y, TANK_RADIUS + 3)) {
-        hitTankIds.add(t.id);
-        applyDamageToTank(t, LASER_DAMAGE, t.x, t.y);
-      }
-    }
-  });
-
   laserBeams.push({
     segments,
-    color: shooter.color,
     life: 0.25
   });
 
-  shooter.recoilOffset = 8;
-  shooter.weaponAmmo = Math.max(0, shooter.weaponAmmo - 1);
-  if (shooter.weaponAmmo === 0) {
-    shooter.weapon = 'normal';
+  io.emit('game:sfx', { type: 'laser' });
+}
+
+function damageTank(tank, amount) {
+  if (!tank.alive) return;
+  tank.hp = Math.max(0, tank.hp - amount);
+  
+  if (!tank.isBot) {
+    io.to(tank.id).emit('player:damaged', { hp: tank.hp });
   }
-  emitPlayerStatus(shooter);
-  emitSfx('laser');
+  emitPlayerStatus(tank);
+
+  if (tank.hp <= 0) {
+    tank.alive = false;
+    explosions.push({
+      x: tank.x,
+      y: tank.y,
+      radius: 34,
+      color: tank.color,
+      life: 0.4
+    });
+    io.emit('game:sfx', { type: 'explosion' });
+    checkRoundEndCondition();
+  } else {
+    explosions.push({
+      x: tank.x,
+      y: tank.y,
+      radius: 14,
+      color: tank.color,
+      life: 0.3
+    });
+    io.emit('game:sfx', { type: 'hit' });
+  }
+}
+
+function spawnSupplyCrate() {
+  if (crates.length >= 3) return;
+  const occupied = Array.from(players.values())
+    .filter(p => p.alive)
+    .map(p => ({ x: p.x, y: p.y }));
+  crates.forEach(c => occupied.push({ x: c.x, y: c.y }));
+
+  const pt = findSafeSpawnPoint(occupied);
+  const roll = Math.random();
+  const type = roll < 0.36 ? 'laser' : (roll < 0.72 ? 'rapid' : 'repair');
+
+  crates.push({
+    id: `crate_${Date.now()}_${Math.random()}`,
+    x: pt.x,
+    y: pt.y,
+    type
+  });
+}
+
+function checkRoundEndCondition() {
+  if (gameState !== 'playing') return;
+
+  const aliveTanks = Array.from(players.values()).filter(p => p.alive);
+  if (aliveTanks.length <= 1) {
+    gameState = 'round_over';
+
+    let roundWinner = { name: 'DRAW', color: '#ffd166' };
+    if (aliveTanks.length === 1) {
+      const winner = aliveTanks[0];
+      winner.score += 1;
+      roundWinner = { name: winner.name, color: winner.color };
+    }
+
+    io.emit('game:round_over', {
+      roundWinner,
+      players: getLobbyPlayersPayload()
+    });
+
+    roundOverTimeout = setTimeout(() => {
+      if (players.size >= 2) {
+        startNewRound();
+      } else {
+        returnToLobby();
+      }
+    }, 3500);
+  }
 }
 
 // ============================================================================
-// SOCKET.IO EVENTS
+// PHYSICS & AI TICK LOOP
 // ============================================================================
 
-io.on('connection', (socket) => {
-  console.log(`[Socket.io] A client connected: ${socket.id}`);
-
-  socket.on('host:join', async () => {
-    hostSocketId = socket.id;
-    const lanIP = getLocalIP();
-    const joinUrl = `http://${lanIP}:${PORT}/controller.html`;
-
-    let qrDataUrl = '';
-    try {
-      qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 250, margin: 2 });
-    } catch (err) {
-      console.error('[QRCode] Error:', err);
-    }
-
-    const playerList = Array.from(players.entries()).map(([id, p]) => ({
-      id, name: p.name, color: p.color, isBot: p.isBot
-    }));
-
-    socket.emit('host:joined', { joinUrl, qrDataUrl, players: playerList, gameState });
-    console.log(`[Host] Host registered: ${socket.id}`);
-  });
-
-  socket.on('player:join', (data, callback) => {
-    if (players.size >= 8) {
-      if (typeof callback === 'function') callback({ success: false, error: 'Lobby full' });
-      return;
-    }
-    const rawName = data && data.name ? data.name.trim() : 'Tank';
-    const name = rawName.substring(0, 12) || 'Tank';
-    const color = assignAvailableColor();
-
-    const playerData = {
-      id: socket.id,
-      name,
-      color,
-      isBot: false,
-      x: ARENA_WIDTH / 2,
-      y: ARENA_HEIGHT / 2,
-      angle: 0,
-      turretAngle: 0,
-      hp: 100,
-      maxHp: 100,
-      alive: true,
-      score: 0,
-      fireCooldown: 0,
-      recoilOffset: 0,
-      weapon: 'normal',
-      weaponAmmo: 0,
-      rapidTimer: 0,
-      laserChargeTimer: 0,
-      laserAimAngle: 0,
-      aiTimer: 0,
-      input: { angle: 0, throttle: 0, firing: false }
-    };
-
-    players.set(socket.id, playerData);
-    console.log(`[Player] Joined: ${name} (${socket.id})`);
-
-    if (typeof callback === 'function') {
-      callback({ success: true, id: socket.id, name, color });
-    }
-    broadcastPlayersToHost();
-  });
-
-  socket.on('host:add_bot', () => {
-    if (players.size >= 8) return;
-    let botCount = 0;
-    for (const p of players.values()) if (p.isBot) botCount++;
-    const botName = `Bot ${botCount + 1}`;
-    const color = assignAvailableColor();
-    const botId = `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-
-    const botData = {
-      id: botId,
-      name: botName,
-      color,
-      isBot: true,
-      x: ARENA_WIDTH / 2,
-      y: ARENA_HEIGHT / 2,
-      angle: 0,
-      turretAngle: 0,
-      hp: 100,
-      maxHp: 100,
-      alive: true,
-      score: 0,
-      fireCooldown: 0,
-      recoilOffset: 0,
-      weapon: 'normal',
-      weaponAmmo: 0,
-      rapidTimer: 0,
-      laserChargeTimer: 0,
-      laserAimAngle: 0,
-      aiTimer: 0,
-      input: { angle: 0, throttle: 0, firing: false }
-    };
-    players.set(botId, botData);
-    console.log(`[Bot] Added ${botName}`);
-    broadcastPlayersToHost();
-  });
-
-  socket.on('host:remove_bot', () => {
-    let latestBotKey = null;
-    for (const [id, p] of players.entries()) {
-      if (p.isBot) latestBotKey = id;
-    }
-    if (latestBotKey) {
-      players.delete(latestBotKey);
-      console.log('[Bot] Removed bot');
-      broadcastPlayersToHost();
-    }
-  });
-
-  socket.on('host:start_match', () => {
-    if (players.size < 2) return;
-    console.log('[Game] Match started');
-    startNewRound(true);
-  });
-
-  socket.on('host:back_to_lobby', () => {
-    gameState = 'lobby';
-    bullets = [];
-    explosions = [];
-    crates = [];
-    laserBeams = [];
-    roundWinner = null;
-    console.log('[Game] Returned to lobby');
-    io.emit('game:back_to_lobby', { gameState });
-    broadcastPlayersToHost();
-  });
-
-  socket.on('player:input', (inputData) => {
-    const player = players.get(socket.id);
-    if (player && !player.isBot && inputData) {
-      player.input = {
-        angle: typeof inputData.angle === 'number' ? inputData.angle : player.input.angle,
-        throttle: typeof inputData.throttle === 'number' ? Math.max(0, Math.min(1, inputData.throttle)) : 0,
-        firing: !!inputData.firing
-      };
-    }
-  });
-
-  socket.on('disconnect', () => {
-    if (socket.id === hostSocketId) hostSocketId = null;
-    if (players.has(socket.id)) {
-      players.delete(socket.id);
-      broadcastPlayersToHost();
-    }
-  });
-});
-
-function broadcastPlayersToHost() {
-  if (!hostSocketId) return;
-  const playerList = Array.from(players.entries()).map(([id, p]) => ({
-    id, name: p.name, color: p.color, isBot: p.isBot
-  }));
-  io.to(hostSocketId).emit('host:update_players', { players: playerList });
+function normalizeAngleDiff(diff) {
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
 }
 
-// ============================================================================
-// 60HZ AUTHORITATIVE GAME LOOP
-// ============================================================================
+function updateBotAI(bot, dt) {
+  if (!bot.alive) return;
 
-const TICK_RATE = 60;
-const DT = 1 / TICK_RATE;
+  // Find nearest alive enemy
+  let nearestEnemy = null;
+  let nearestDist = Infinity;
+  for (const other of players.values()) {
+    if (other.id === bot.id || !other.alive) continue;
+    const d = Math.hypot(other.x - bot.x, other.y - bot.y);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestEnemy = other;
+    }
+  }
+
+  // Movement wandering + obstacle avoidance
+  bot.ai.changeDirTimer -= dt;
+  const lookAheadX = bot.x + Math.cos(bot.ai.wanderAngle) * 44;
+  const lookAheadY = bot.y + Math.sin(bot.ai.wanderAngle) * 44;
+
+  if (bot.ai.changeDirTimer <= 0 || positionHitsAnyWall(lookAheadX, lookAheadY, TANK_RADIUS, 12)) {
+    bot.ai.wanderAngle = Math.random() * Math.PI * 2;
+    bot.ai.changeDirTimer = 0.9 + Math.random() * 1.4;
+  }
+
+  // Steer toward nearby crate if injured or unarmed
+  let moveTargetAngle = bot.ai.wanderAngle;
+  if (crates.length > 0 && (bot.hp < 70 || bot.weapon === 'normal')) {
+    const c = crates[0];
+    if (Math.hypot(c.x - bot.x, c.y - bot.y) < 280) {
+      moveTargetAngle = Math.atan2(c.y - bot.y, c.x - bot.x);
+    }
+  }
+
+  bot.input.moveX = Math.cos(moveTargetAngle) * 0.85;
+  bot.input.moveY = Math.sin(moveTargetAngle) * 0.85;
+
+  // Aim & shoot at enemy
+  if (nearestEnemy) {
+    const aimAngle = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
+    const diff = normalizeAngleDiff(aimAngle - bot.turretAngle);
+    bot.turretAngle += Math.sign(diff) * Math.min(Math.abs(diff), 3.6 * dt);
+
+    bot.ai.fireDelay -= dt;
+    if (
+      bot.ai.fireDelay <= 0 &&
+      Math.abs(diff) < 0.25 &&
+      nearestDist < 540 &&
+      hasLineOfSight(bot.x, bot.y, nearestEnemy.x, nearestEnemy.y)
+    ) {
+      fireTankWeapon(bot);
+      bot.ai.fireDelay = 0.65 + Math.random() * 0.6;
+    }
+  }
+}
+
+function moveTankWithSlide(tank, vx, vy, dt) {
+  const nextX = tank.x + vx * dt;
+  if (!positionHitsAnyWall(nextX, tank.y, TANK_RADIUS, 7)) {
+    tank.x = nextX;
+  }
+
+  const nextY = tank.y + vy * dt;
+  if (!positionHitsAnyWall(tank.x, nextY, TANK_RADIUS, 7)) {
+    tank.y = nextY;
+  }
+
+  // Soft separation between tanks
+  for (const other of players.values()) {
+    if (other.id === tank.id || !other.alive) continue;
+    const dx = tank.x - other.x;
+    const dy = tank.y - other.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = TANK_RADIUS * 2.05;
+    if (dist > 0.01 && dist < minDist) {
+      const push = (minDist - dist) * 0.5;
+      const px = tank.x + (dx / dist) * push;
+      const py = tank.y + (dy / dist) * push;
+      if (!positionHitsAnyWall(px, py, TANK_RADIUS, 7)) {
+        tank.x = px;
+        tank.y = py;
+      }
+    }
+  }
+}
+
+let lastTickTime = Date.now();
 
 setInterval(() => {
-  if (gameState === 'lobby') return;
-
-  // Update visual explosions & laser beams
-  for (let i = explosions.length - 1; i >= 0; i--) {
-    explosions[i].life -= DT;
-    if (explosions[i].life <= 0) explosions.splice(i, 1);
-  }
-  for (let i = laserBeams.length - 1; i >= 0; i--) {
-    laserBeams[i].life -= DT;
-    if (laserBeams[i].life <= 0) laserBeams.splice(i, 1);
-  }
+  const now = Date.now();
+  const dt = Math.min(0.05, (now - lastTickTime) / 1000);
+  lastTickTime = now;
 
   if (gameState === 'playing') {
-    // 1. Crate spawning
-    crateSpawnTimer -= DT;
+    // Spawn supply crates periodically
+    crateSpawnTimer -= dt;
     if (crateSpawnTimer <= 0) {
-      crateSpawnTimer = CRATE_SPAWN_INTERVAL;
-      spawnCrate();
+      spawnSupplyCrate();
+      crateSpawnTimer = 6.5;
     }
 
-    // 2. Update tanks
-    for (const p of players.values()) {
-      if (!p.alive) continue;
+    // Update tanks
+    for (const tank of players.values()) {
+      if (!tank.alive) continue;
 
-      if (p.isBot) {
-        updateBotAI(p, DT);
+      if (tank.isBot) {
+        updateBotAI(tank, dt);
       }
 
-      if (p.fireCooldown > 0) p.fireCooldown = Math.max(0, p.fireCooldown - DT);
-      if (p.recoilOffset > 0) p.recoilOffset = Math.max(0, p.recoilOffset - 24 * DT);
-      if (p.rapidTimer > 0) {
-        p.rapidTimer = Math.max(0, p.rapidTimer - DT);
-        if (p.rapidTimer === 0) emitPlayerStatus(p);
-      }
+      // Timers
+      if (tank.shootCooldown > 0) tank.shootCooldown = Math.max(0, tank.shootCooldown - dt);
+      if (tank.rapidTimer > 0) tank.rapidTimer = Math.max(0, tank.rapidTimer - dt);
+      if (tank.recoilOffset > 0) tank.recoilOffset = Math.max(0, tank.recoilOffset - 28 * dt);
 
-      // Movement
-      if (p.input.throttle > 0.05) {
-        p.angle = stepAngle(p.angle, p.input.angle, TURN_SPEED * DT);
-        if (p.laserChargeTimer <= 0) {
-          p.turretAngle = p.angle;
+      // Magazine reload (1 shell at a time, existing arena shells stay active)
+      if (tank.ammo < tank.maxAmmo) {
+        const reloadSpeed = tank.rapidTimer > 0 ? 2.5 : 1;
+        tank.reloadTimer -= dt * reloadSpeed;
+
+        if (tank.reloadTimer <= 0) {
+          tank.ammo += 1;
+          if (tank.ammo < tank.maxAmmo) {
+            tank.reloadTimer = tank.reloadDuration;
+          } else {
+            tank.reloadTimer = 0;
+          }
         }
-        const speed = TANK_SPEED * p.input.throttle;
-        p.x += Math.cos(p.angle) * speed * DT;
-        p.y += Math.sin(p.angle) * speed * DT;
-        resolveCircleWallCollisions(p, TANK_RADIUS, mazeWalls);
+      } else {
+        tank.reloadTimer = 0;
+      }
+
+      // Laser charge countdown
+      if (tank.laserChargeTimer > 0) {
+        tank.laserChargeTimer -= dt;
+        if (tank.laserChargeTimer <= 0) {
+          tank.laserChargeTimer = 0;
+          executeLaserDischarge(tank);
+        }
+      }
+
+      // Tank hull movement
+      const mag = Math.hypot(tank.input.moveX, tank.input.moveY);
+      if (mag > 0.08) {
+        const desiredAngle = Math.atan2(tank.input.moveY, tank.input.moveX);
+        const angleDiff = normalizeAngleDiff(desiredAngle - tank.angle);
+        tank.angle += Math.sign(angleDiff) * Math.min(Math.abs(angleDiff), TANK_TURN_SPEED * 2.2 * dt);
+
+        const clampedMag = Math.min(1, mag);
+        const vx = (tank.input.moveX / mag) * TANK_SPEED * clampedMag;
+        const vy = (tank.input.moveY / mag) * TANK_SPEED * clampedMag;
+        moveTankWithSlide(tank, vx, vy, dt);
+      }
+
+      // Human turret aim
+      if (!tank.isBot && tank.input.hasAim) {
+        tank.turretAngle = Math.atan2(tank.input.aimY, tank.input.aimX);
+      }
+
+      // Human fire button held
+      if (!tank.isBot && tank.input.firing) {
+        fireTankWeapon(tank);
       }
 
       // Crate pickup check
       for (let i = crates.length - 1; i >= 0; i--) {
         const c = crates[i];
-        const dist = Math.hypot(p.x - c.x, p.y - c.y);
-        if (dist <= TANK_RADIUS + CRATE_RADIUS) {
-          crates.splice(i, 1);
-          emitSfx('pickup');
-
+        if (Math.hypot(tank.x - c.x, tank.y - c.y) <= TANK_RADIUS + 16) {
           if (c.type === 'laser') {
-            p.weapon = 'laser';
-            p.weaponAmmo = 3;
+            tank.weapon = 'laser';
           } else if (c.type === 'rapid') {
-            p.rapidTimer = 10.0;
+            tank.rapidTimer = 7.5;
           } else if (c.type === 'repair') {
-            p.hp = Math.min(100, p.hp + 40);
-            explosions.push({ x: p.x, y: p.y, radius: 22, color: '#06d6a0', life: 0.3 });
-          }
-          emitPlayerStatus(p);
-        }
-      }
-
-      // Weapon handling (Laser vs Standard/Rapid)
-      if (p.laserChargeTimer > 0) {
-        p.laserChargeTimer -= DT;
-        if (p.laserChargeTimer <= 0) {
-          p.laserChargeTimer = 0;
-          fireLaserBeam(p);
-        }
-      } else if (p.input.firing && p.fireCooldown <= 0) {
-        if (p.weapon === 'laser') {
-          p.laserChargeTimer = LASER_CHARGE_TIME;
-          p.laserAimAngle = p.turretAngle;
-          p.fireCooldown = 0.5;
-        } else {
-          const isRapid = p.rapidTimer > 0;
-          const maxBullets = isRapid ? RAPID_MAX_BULLETS : MAX_ACTIVE_BULLETS;
-          const cooldown = isRapid ? RAPID_FIRE_COOLDOWN : FIRE_COOLDOWN;
-          const ownBullets = bullets.filter(b => b.ownerId === p.id).length;
-
-          if (ownBullets < maxBullets) {
-            const muzzleDist = TANK_RADIUS + BULLET_RADIUS + 2;
-            const bx = p.x + Math.cos(p.turretAngle) * muzzleDist;
-            const by = p.y + Math.sin(p.turretAngle) * muzzleDist;
-
-            bullets.push({
-              ownerId: p.id,
-              x: bx,
-              y: by,
-              vx: Math.cos(p.turretAngle) * BULLET_SPEED,
-              vy: Math.sin(p.turretAngle) * BULLET_SPEED,
-              radius: BULLET_RADIUS,
-              damage: BULLET_DAMAGE,
-              bounces: 0,
-              age: 0,
-              color: p.color
+            tank.hp = Math.min(tank.maxHp, tank.hp + 40);
+            explosions.push({
+              x: tank.x,
+              y: tank.y,
+              radius: 26,
+              color: '#06d6a0',
+              life: 0.4
             });
-
-            p.fireCooldown = cooldown;
-            p.recoilOffset = 6;
-            emitSfx('shoot');
           }
+          crates.splice(i, 1);
+          emitPlayerStatus(tank);
+          io.emit('game:sfx', { type: 'pickup' });
         }
       }
     }
 
-    // 3. Update bullets & ricochet physics
+    // Update cannon bullets
     for (let i = bullets.length - 1; i >= 0; i--) {
       const b = bullets[i];
-      b.age += DT;
-
-      if (b.age >= BULLET_LIFETIME) {
+      b.life -= dt;
+      if (b.life <= 0) {
         bullets.splice(i, 1);
         continue;
       }
 
-      let bounced = false;
-
-      const prevX = b.x;
-      b.x += b.vx * DT;
-      if (circleIntersectsAnyWall(b.x, b.y, b.radius, mazeWalls)) {
-        b.x = prevX;
-        b.vx = -b.vx;
-        bounced = true;
-      }
-
-      const prevY = b.y;
-      b.y += b.vy * DT;
-      if (circleIntersectsAnyWall(b.x, b.y, b.radius, mazeWalls)) {
-        b.y = prevY;
-        b.vy = -b.vy;
-        bounced = true;
-      }
-
-      if (bounced) {
-        b.bounces += 1;
-        if (b.bounces > MAX_BULLET_BOUNCES) {
-          bullets.splice(i, 1);
-          continue;
+      // Move X & bounce on vertical walls
+      const nextX = b.x + b.vx * dt;
+      let hitX = false;
+      for (const w of mazeWalls) {
+        if (circleHitsWall(nextX, b.y, b.radius, w, 6)) {
+          hitX = true;
+          break;
         }
-        explosions.push({ x: b.x, y: b.y, radius: 7, color: b.color, life: 0.18 });
-        emitSfx('bounce');
+      }
+      if (hitX) {
+        b.vx = -b.vx;
+        b.bounces += 1;
+        io.emit('game:sfx', { type: 'bounce' });
+      } else {
+        b.x = nextX;
       }
 
-      // 4. Bullet-to-Tank hit detection
+      // Move Y & bounce on horizontal walls
+      const nextY = b.y + b.vy * dt;
+      let hitY = false;
+      for (const w of mazeWalls) {
+        if (circleHitsWall(b.x, nextY, b.radius, w, 6)) {
+          hitY = true;
+          break;
+        }
+      }
+      if (hitY) {
+        b.vy = -b.vy;
+        b.bounces += 1;
+        io.emit('game:sfx', { type: 'bounce' });
+      } else {
+        b.y = nextY;
+      }
+
+      if (b.bounces > BULLET_MAX_BOUNCES) {
+        explosions.push({
+          x: b.x,
+          y: b.y,
+          radius: 10,
+          color: b.color,
+          life: 0.25
+        });
+        bullets.splice(i, 1);
+        continue;
+      }
+
+      // Check tank hit (grace period on own shell before first bounce)
       let hitTank = false;
       for (const t of players.values()) {
         if (!t.alive) continue;
-        if (t.id === b.ownerId && b.age < SELF_HIT_GRACE) continue;
+        if (t.id === b.ownerId && b.bounces === 0 && b.life > BULLET_LIFE - 0.18) continue;
 
-        const dx = b.x - t.x;
-        const dy = b.y - t.y;
-        const hitDist = TANK_RADIUS + b.radius;
-
-        if (dx * dx + dy * dy <= hitDist * hitDist) {
+        if (Math.hypot(t.x - b.x, t.y - b.y) <= TANK_RADIUS + b.radius) {
+          damageTank(t, BULLET_DAMAGE);
           hitTank = true;
-          applyDamageToTank(t, b.damage, b.x, b.y);
           break;
         }
       }
@@ -956,79 +892,213 @@ setInterval(() => {
         bullets.splice(i, 1);
       }
     }
-
-    // 5. Check Free-For-All round end condition
-    if (players.size >= 2) {
-      const aliveTanks = Array.from(players.values()).filter(p => p.alive);
-      if (aliveTanks.length <= 1) {
-        gameState = 'round_over';
-        roundOverTimer = 3.0;
-
-        if (aliveTanks.length === 1) {
-          const survivor = aliveTanks[0];
-          survivor.score = (survivor.score || 0) + 1;
-          roundWinner = { name: survivor.name, color: survivor.color };
-        } else {
-          roundWinner = { name: 'DRAW', color: '#e6edf3' };
-        }
-
-        const scoreList = Array.from(players.values()).map(p => ({
-          id: p.id,
-          score: p.score || 0
-        }));
-        io.emit('game:round_over', { roundWinner, players: scoreList });
-      }
-    }
-  } else if (gameState === 'round_over') {
-    roundOverTimer -= DT;
-    if (roundOverTimer <= 0) {
-      if (players.size < 2) {
-        gameState = 'lobby';
-        io.emit('game:back_to_lobby', { gameState });
-        broadcastPlayersToHost();
-      } else {
-        startNewRound(false);
-      }
-    }
   }
 
-  // Broadcast snapshot to PC host
-  if (hostSocketId) {
-    const tankSnapshot = Array.from(players.values()).map(p => ({
-      id: p.id,
-      name: p.name,
-      color: p.color,
-      x: p.x,
-      y: p.y,
-      angle: p.angle,
-      turretAngle: p.turretAngle,
-      hp: p.hp,
-      maxHp: p.maxHp,
-      alive: p.alive,
-      recoilOffset: p.recoilOffset,
-      weapon: p.weapon,
-      rapidTimer: p.rapidTimer,
-      laserChargeTimer: p.laserChargeTimer,
-      laserAimAngle: p.laserAimAngle
-    }));
+  // Decay visual beams & explosions
+  for (let i = laserBeams.length - 1; i >= 0; i--) {
+    laserBeams[i].life -= dt;
+    if (laserBeams[i].life <= 0) laserBeams.splice(i, 1);
+  }
+  for (let i = explosions.length - 1; i >= 0; i--) {
+    explosions[i].life -= dt;
+    if (explosions[i].life <= 0) explosions.splice(i, 1);
+  }
 
-    io.to(hostSocketId).emit('game:snapshot', {
+  // Broadcast snapshot to host
+  if (gameState === 'playing' || gameState === 'round_over') {
+    io.emit('game:snapshot', {
       gameState,
-      tanks: tankSnapshot,
+      tanks: Array.from(players.values()).map(t => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        x: t.x,
+        y: t.y,
+        angle: t.angle,
+        turretAngle: t.turretAngle,
+        alive: t.alive,
+        hp: t.hp,
+        maxHp: t.maxHp,
+        ammo: t.ammo,
+        maxAmmo: t.maxAmmo,
+        reloadTimer: t.reloadTimer,
+        reloadDuration: t.reloadDuration,
+        weapon: t.weapon,
+        rapidTimer: t.rapidTimer,
+        laserChargeTimer: t.laserChargeTimer,
+        laserAimAngle: t.laserAimAngle,
+        recoilOffset: t.recoilOffset
+      })),
       bullets,
-      explosions,
       crates,
-      laserBeams
+      laserBeams,
+      explosions
     });
   }
-}, 1000 / TICK_RATE);
+}, 1000 / 45);
 
-server.listen(PORT, () => {
-  const lanIP = getLocalIP();
-  console.log('========================================');
-  console.log(`🚀 Tank Brawl! Server is running!`);
-  console.log(`- Local Host: http://localhost:${PORT}`);
-  console.log(`- LAN URL:    http://${lanIP}:${PORT}`);
-  console.log(`- Controller: http://${lanIP}:${PORT}/controller.html`);
-  console.log('========================================');
+// ============================================================================
+// SOCKET.IO CONNECTION HANDLERS
+// ============================================================================
+
+io.on('connection', (socket) => {
+  // Host PC events
+  socket.on('host:join', () => {
+    socket.emit('host:joined', {
+      qrDataUrl: qrDataUrlCache,
+      joinUrl: joinUrlCache,
+      players: getLobbyPlayersPayload(),
+      gameState
+    });
+    if (gameState !== 'lobby') {
+      socket.emit('game:started', { mazeWalls });
+    }
+  });
+
+  socket.on('host:add_bot', () => {
+    if (gameState !== 'lobby' || players.size >= 8) return;
+    botCounter += 1;
+    const botId = `bot_${Date.now()}_${botCounter}`;
+    const bot = createTankUnit({
+      id: botId,
+      name: `Bot ${botCounter}`,
+      isBot: true
+    });
+    players.set(botId, bot);
+    io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+  });
+
+  socket.on('host:remove_bot', () => {
+    if (gameState !== 'lobby') return;
+    const bots = Array.from(players.values()).filter(p => p.isBot);
+    if (bots.length === 0) return;
+    const lastBot = bots[bots.length - 1];
+    players.delete(lastBot.id);
+    if (bots.length === 1) botCounter = 0;
+    io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+  });
+
+  socket.on('host:start_match', () => {
+    if (players.size < 2) return;
+    for (const p of players.values()) {
+      p.score = 0;
+    }
+    startNewRound();
+  });
+
+  socket.on('host:back_to_lobby', () => {
+    returnToLobby();
+  });
+
+  // Mobile controller events
+  socket.on('player:join', (data, callback) => {
+    if (players.size >= 8 && !players.has(socket.id)) {
+      const errPayload = { ok: false, success: false, error: 'Lobby penuh (maks 8 unit).', message: 'Lobby penuh (maks 8 unit).' };
+      if (typeof callback === 'function') callback(errPayload);
+      return;
+    }
+
+    const rawName = (data && typeof data.name === 'string') ? data.name.trim() : '';
+    const cleanName = rawName.slice(0, 14) || `Tank ${players.size + 1}`;
+
+    let player = players.get(socket.id);
+    if (!player) {
+      player = createTankUnit({
+        id: socket.id,
+        name: cleanName,
+        isBot: false
+      });
+      players.set(socket.id, player);
+    } else {
+      player.name = cleanName;
+    }
+
+    const playerSummary = {
+      id: player.id,
+      name: player.name,
+      color: player.color
+    };
+
+    const joinedInfo = {
+      ok: true,
+      success: true,
+      id: player.id,
+      name: player.name,
+      color: player.color,
+      player: playerSummary
+    };
+
+    socket.emit('player:joined', joinedInfo);
+    if (typeof callback === 'function') callback(joinedInfo);
+
+    io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+  });
+
+  socket.on('player:input', (data) => {
+    const player = players.get(socket.id);
+    if (!player || !data) return;
+
+    if (typeof data.angle === 'number' && !Number.isNaN(data.angle)) {
+      const throttle = Math.max(0, Math.min(1, Number(data.throttle ?? 0) || 0));
+      player.input.moveX = Math.cos(data.angle) * throttle;
+      player.input.moveY = Math.sin(data.angle) * throttle;
+
+      if (throttle > 0.08) {
+        player.input.aimX = Math.cos(data.angle);
+        player.input.aimY = Math.sin(data.angle);
+        player.input.hasAim = true;
+      }
+    } else {
+      const mx = Number(data.moveX ?? data.dx ?? 0) || 0;
+      const my = Number(data.moveY ?? data.dy ?? 0) || 0;
+      player.input.moveX = Math.max(-1, Math.min(1, mx));
+      player.input.moveY = Math.max(-1, Math.min(1, my));
+
+      if (typeof data.turretAngle === 'number' && !Number.isNaN(data.turretAngle)) {
+        player.input.aimX = Math.cos(data.turretAngle);
+        player.input.aimY = Math.sin(data.turretAngle);
+        player.input.hasAim = true;
+      } else if (data.aimX !== undefined || data.aimY !== undefined) {
+        const ax = Number(data.aimX ?? 0) || 0;
+        const ay = Number(data.aimY ?? 0) || 0;
+        if (Math.hypot(ax, ay) > 0.15) {
+          player.input.aimX = ax;
+          player.input.aimY = ay;
+          player.input.hasAim = true;
+        }
+      }
+    }
+
+    if (typeof data.firing === 'boolean') {
+      player.input.firing = data.firing;
+    }
+  });
+
+  socket.on('player:shoot', () => {
+    const player = players.get(socket.id);
+    if (!player) return;
+    fireTankWeapon(player);
+  });
+
+  socket.on('disconnect', () => {
+    if (players.has(socket.id)) {
+      players.delete(socket.id);
+      io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+
+      if (gameState === 'playing') {
+        checkRoundEndCondition();
+      }
+    }
+  });
+});
+
+// ============================================================================
+// START SERVER
+// ============================================================================
+
+initJoinInfo().then(() => {
+  server.listen(PORT, () => {
+    console.log(`Tank Brawl server running on http://localhost:${PORT}`);
+    console.log(`Mobile controller URL: ${joinUrlCache}`);
+  });
 });

@@ -1,73 +1,66 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Tank Brawl! - Controller</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Tank Brawl! Controller</title>
+  <link rel="stylesheet" href="controller.css" />
 </head>
 <body>
-    <!-- Orientation Warning Overlay for Portrait Mode -->
-    <div id="orientation-warning">
-        <div class="warning-content">
-            <h2>📱 Rotate Your Phone</h2>
-            <p>Please rotate your device to <strong>Landscape</strong> mode to play Tank Brawl!</p>
-        </div>
+  <!-- Portrait Lock Overlay -->
+  <div class="portrait-warning">
+    <div class="rotate-icon">↻</div>
+    <h2>ROTATE DEVICE</h2>
+    <p>Switch to landscape mode to operate your tank.</p>
+  </div>
+
+  <!-- Screen 1: Callsign Join -->
+  <div id="join-view" class="view active">
+    <div class="dispatch-card">
+      <div class="dispatch-tag">ARMORED UNIT TERMINAL</div>
+      <h1>TANK BRAWL!</h1>
+      <input
+        type="text"
+        id="nickname-input"
+        maxlength="12"
+        placeholder="ENTER CALLSIGN"
+        autocomplete="off"
+      />
+      <button id="join-btn">DEPLOY TANK</button>
+      <div id="join-error"></div>
+    </div>
+  </div>
+
+  <!-- Screen 2: Landscape Armored Console -->
+  <div id="controller-view" class="view">
+    <div class="hud-bar">
+      <div class="hud-identity">
+        <span id="hud-color-badge"></span>
+        <span id="hud-nickname">TANKER</span>
+      </div>
+
+      <div class="hud-hp-wrapper">
+        <div id="hp-fill"></div>
+        <span id="hp-text">100 / 100</span>
+      </div>
+
+      <span id="hud-weapon-badge" class="weapon-badge">STANDARD</span>
     </div>
 
-    <!-- Join View -->
-    <div id="join-view" class="controller-screen active">
-        <div class="join-card">
-            <h1>Tank Brawl!</h1>
-            <p class="subtitle">Mobile Battle Controller</p>
-            <div class="form-group">
-                <input type="text" id="nickname-input" placeholder="Enter Nickname (max 12)" maxlength="12" autocomplete="off" />
-            </div>
-            <button id="join-btn" class="arcade-btn btn-primary">JOIN ARENA</button>
-            <div id="join-error" class="error-msg"></div>
+    <div class="controls-deck">
+      <div id="joystick-zone">
+        <div id="joystick-base">
+          <div id="joystick-knob"></div>
         </div>
+      </div>
+
+      <div id="fire-zone">
+        <div id="fire-btn">FIRE</div>
+      </div>
     </div>
+  </div>
 
-    <!-- Controller Active View -->
-    <div id="controller-view" class="controller-screen">
-        <!-- Slim Top HUD -->
-        <header class="controller-hud">
-            <div class="hud-item">
-                <span id="hud-color-badge" class="color-badge"></span>
-                <span id="hud-nickname" class="nickname-display">Player</span>
-                <span id="hud-weapon-badge" class="weapon-badge">STANDARD</span>
-            </div>
-            <div class="hud-item hp-hud">
-                <span class="hp-label">HP</span>
-                <div class="hp-bar-container">
-                    <div id="hp-fill" class="hp-fill" style="width: 100%;"></div>
-                </div>
-                <span id="hp-text">100 / 100</span>
-            </div>
-        </header>
-
-        <!-- Split Touch Zones -->
-        <div class="touch-arena">
-            <!-- Left Zone: Virtual Joystick -->
-            <div id="joystick-zone" class="touch-zone left-zone">
-                <div id="joystick-base" class="joystick-base">
-                    <div id="joystick-knob" class="joystick-knob"></div>
-                </div>
-                <div class="zone-label">DRIVE (Joystick)</div>
-            </div>
-
-            <!-- Right Zone: Fire Button -->
-            <div id="fire-zone" class="touch-zone right-zone">
-                <div id="fire-btn" class="fire-btn">
-                    <span>FIRE</span>
-                </div>
-                <div class="zone-label">SHOOT (Hold)</div>
-            </div>
-        </div>
-    </div>
-
-    <script src="/socket.io/socket.io.js"></script>
-    <script src="controller.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="controller.js"></script>
 </body>
 </html>
-

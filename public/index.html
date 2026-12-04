@@ -1,71 +1,90 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tank Brawl! - Host Lobby</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tank Brawl</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-    <div id="host-lobby-container" class="lobby-wrapper">
-        <header class="lobby-header">
-            <h1 class="game-title">Tank Brawl!</h1>
-            <p class="subtitle">PC Host Arcade Lobby</p>
-        </header>
+  <!-- LOBBY SCREEN -->
+  <div id="host-lobby-container" class="lobby-container">
+    <canvas id="lobbyBgCanvas" class="lobby-bg-canvas" width="1280" height="720"></canvas>
+    <div class="lobby-bg-vignette"></div>
 
-        <div class="lobby-content">
-            <div class="lobby-left">
-                <div class="qr-card">
-                    <h2>Scan to Join!</h2>
-                    <div id="qr-container">
-                        <img id="qr-code-img" src="" alt="LAN QR Code">
-                    </div>
-                    <a id="lan-url-link" href="#" target="_blank" class="lan-url">Loading LAN URL...</a>
-                </div>
+    <div class="lobby-foreground">
+      <header class="lobby-header">
+        <h1 class="game-title">TANK BRAWL!</h1>
+        <p class="game-subtitle">Scan QR via HP untuk jadi controller &bull; Maksimal 8 Unit</p>
+      </header>
+
+      <main class="lobby-main">
+        <section class="join-panel">
+          <div class="qr-frame">
+            <img id="qr-code-img" src="" alt="Scan QR Code to Join" />
+          </div>
+          <p class="join-hint">Atau buka alamat berikut di browser HP:</p>
+          <a id="lan-url-link" class="lan-url" href="#" target="_blank">Loading...</a>
+        </section>
+
+        <section class="roster-panel">
+          <div class="roster-header">
+            <h2>UNITS READY (<span id="player-count">0</span>/8)</h2>
+            <div class="bot-controls">
+              <button id="add-bot-btn" class="btn btn-secondary">+ ADD BOT</button>
+              <button id="remove-bot-btn" class="btn btn-ghost">- BOT</button>
             </div>
+          </div>
 
-            <div class="lobby-right">
-                <div class="players-card">
-                    <h2>Participants (<span id="player-count">0</span> / 8)</h2>
-                    <div id="players-grid" class="players-grid">
-                        <!-- 8 slots populated dynamically -->
-                    </div>
-                </div>
+          <div id="players-grid" class="players-grid"></div>
 
-                <div class="lobby-actions">
-                    <button id="add-bot-btn" class="arcade-btn btn-secondary">+ Add Bot</button>
-                    <button id="remove-bot-btn" class="arcade-btn btn-secondary">- Remove Bot</button>
-                    <button id="start-match-btn" class="arcade-btn btn-primary" disabled>Start Match</button>
-                </div>
-            </div>
+          <button id="start-match-btn" class="btn btn-primary" disabled>
+            START MATCH (MIN 2 UNITS)
+          </button>
+        </section>
+      </main>
+
+      <div class="lobby-legend">
+        <div class="legend-item">
+          <span class="legend-crate crate-laser">L</span>
+          <span>Laser Pantul</span>
         </div>
-    </div>
-
-    <!-- Arena Container & Scoreboard for Part 3 Match -->
-    <div id="arena-container" style="display: none;">
-        <header class="scoreboard-bar">
-            <div id="scoreboard-players" class="scoreboard-players">
-                <!-- Populated dynamically with scores -->
-            </div>
-            <div style="display: flex; align-items: center; gap: 0.75rem;">
-                <button id="sfx-toggle-btn" class="btn-secondary">SFX: ON</button>
-                <button id="lobby-btn" class="arcade-btn btn-secondary lobby-btn">Lobby</button>
-            </div>
-        </header>
-
-        <div class="canvas-wrapper">
-            <canvas id="gameCanvas" width="1040" height="640"></canvas>
-            <div id="round-over-banner" class="round-over-banner" style="display: none;">
-                <h2 id="winner-title">ROUND WINNER</h2>
-                <p id="winner-name">Cyan Tank</p>
-            </div>
+        <div class="legend-item">
+          <span class="legend-crate crate-rapid">R</span>
+          <span>Rapid Fire &amp; Reload</span>
         </div>
+        <div class="legend-item">
+          <span class="legend-crate crate-repair">+</span>
+          <span>Repair +40 HP</span>
+        </div>
+      </div>
     </div>
-    <!-- Hidden canvas for Part 3 game loop -->
-    <canvas id="gameCanvas" style="display: none;"></canvas>
+  </div>
 
-    <script src="/socket.io/socket.io.js"></script>
-    <script src="host.js"></script>
+  <!-- BATTLE ARENA SCREEN -->
+  <div id="arena-container" class="arena-container" style="display: none;">
+    <header class="top-hud">
+      <div class="hud-brand">TANK BRAWL!</div>
+      <div id="scoreboard-players" class="scoreboard-players"></div>
+      <div class="hud-actions">
+        <button id="sfx-toggle-btn" class="btn-hud">SFX: ON</button>
+        <button id="lobby-btn" class="btn-hud btn-danger">LOBBY</button>
+      </div>
+    </header>
+
+    <div class="canvas-stage">
+      <canvas id="gameCanvas" width="1040" height="640"></canvas>
+      <div id="ammo-hud-bar" class="ammo-hud-bar"></div>
+
+      <div id="round-over-banner" class="round-over-banner" style="display: none;">
+        <div id="winner-title" class="winner-title">ROUND WINNER</div>
+        <div id="winner-name" class="winner-name">Player</div>
+        <div class="winner-sub">Preparing next arena...</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="host.js"></script>
 </body>
 </html>
-

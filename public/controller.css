@@ -1,0 +1,366 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+  background-color: #1f2419;
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.22) 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: #ede4d0;
+  font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* Portrait Warning Overlay */
+.portrait-warning {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #181c14;
+  color: #ede4d0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+}
+
+.portrait-warning .rotate-icon {
+  font-size: 48px;
+  margin-bottom: 14px;
+  color: #d99b26;
+}
+
+.portrait-warning h2 {
+  font-size: 20px;
+  letter-spacing: 2px;
+  margin-bottom: 6px;
+}
+
+.portrait-warning p {
+  font-size: 14px;
+  color: #a8a290;
+}
+
+@media (orientation: portrait) {
+  .portrait-warning {
+    display: flex;
+  }
+}
+
+/* View Switching */
+.view {
+  display: none;
+  width: 100%;
+  height: 100dvh;
+}
+
+.view.active {
+  display: flex;
+}
+
+/* =========================================
+   JOIN SCREEN (Tactical Field Dispatch)
+   ========================================= */
+#join-view {
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.dispatch-card {
+  width: 100%;
+  max-width: 400px;
+  background: #2c3224;
+  border: 3px solid #525b44;
+  border-radius: 10px;
+  padding: 22px 24px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+
+.dispatch-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #d99b26;
+  background: #1d2118;
+  border: 1px solid #464e3a;
+  padding: 3px 10px;
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+
+.dispatch-card h1 {
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #f4ebd9;
+  text-shadow: 0 2px 0 #141710;
+  margin-bottom: 16px;
+}
+
+#nickname-input {
+  width: 100%;
+  padding: 12px 14px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-align: center;
+  text-transform: uppercase;
+  color: #f4ebd9;
+  background: #181c14;
+  border: 2px solid #4c553f;
+  border-radius: 6px;
+  outline: none;
+  margin-bottom: 14px;
+}
+
+#nickname-input:focus {
+  border-color: #d99b26;
+}
+
+#join-btn {
+  width: 100%;
+  padding: 13px;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #1a1d14;
+  background: #d99b26;
+  border: none;
+  border-radius: 6px;
+  box-shadow: 0 5px 0 #8a5e0d;
+  cursor: pointer;
+  transition: transform 0.06s ease, box-shadow 0.06s ease;
+}
+
+#join-btn:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 #8a5e0d;
+}
+
+#join-error {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ff6b6b;
+  min-height: 18px;
+}
+
+/* =========================================
+   CONTROLLER VIEW (Armored Console)
+   ========================================= */
+#controller-view {
+  flex-direction: column;
+}
+
+/* Top HUD Bar */
+.hud-bar {
+  height: 48px;
+  background: #171b13;
+  border-bottom: 3px solid #3d4433;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.hud-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+}
+
+#hud-color-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 2px solid #ede4d0;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  flex-shrink: 0;
+}
+
+#hud-nickname {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #f4ebd9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Mechanical HP Bar */
+.hud-hp-wrapper {
+  flex: 1;
+  max-width: 280px;
+  height: 22px;
+  background: #0f120c;
+  border: 2px solid #4c553f;
+  border-radius: 4px;
+  position: relative;
+  overflow: hidden;
+}
+
+#hp-fill {
+  width: 100%;
+  height: 100%;
+  background: #52b788;
+  transition: width 0.15s ease, background-color 0.2s ease;
+}
+
+#hp-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* Weapon Status Pill */
+.weapon-badge {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: #2b3123;
+  border: 2px solid #525b44;
+  color: #d8ccb4;
+  white-space: nowrap;
+}
+
+.weapon-badge.laser {
+  background: #4a1525;
+  border-color: #ff2a85;
+  color: #ff85b8;
+}
+
+.weapon-badge.rapid {
+  background: #47330a;
+  border-color: #ffbe0b;
+  color: #ffe07d;
+}
+
+/* Control Zones */
+.controls-deck {
+  flex: 1;
+  display: flex;
+  width: 100%;
+  height: calc(100dvh - 48px);
+}
+
+#joystick-zone,
+#fire-zone {
+  width: 50%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+#joystick-zone {
+  border-right: 2px dashed rgba(237, 228, 208, 0.1);
+}
+
+/* Recessed Gimbal Joystick */
+#joystick-base {
+  width: 144px;
+  height: 144px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #181c13 55%, #11140e 100%);
+  border: 5px solid #4e5741;
+  box-shadow:
+    inset 0 6px 14px rgba(0, 0, 0, 0.8),
+    0 4px 10px rgba(0, 0, 0, 0.45);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Gimbal Crosshairs */
+#joystick-base::before,
+#joystick-base::after {
+  content: '';
+  position: absolute;
+  background: rgba(237, 228, 208, 0.12);
+  pointer-events: none;
+}
+
+#joystick-base::before {
+  width: 80%;
+  height: 2px;
+}
+
+#joystick-base::after {
+  width: 2px;
+  height: 80%;
+}
+
+#joystick-knob {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #d99b26;
+  border: 3px solid #f4ebd9;
+  box-shadow:
+    0 5px 10px rgba(0, 0, 0, 0.75),
+    inset 0 3px 5px rgba(255, 255, 255, 0.35);
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* Heavy-Duty Red Artillery Fire Button */
+#fire-btn {
+  width: 138px;
+  height: 138px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #e03131, #a61e1e 80%);
+  border: 6px solid #dfd3bc;
+  color: #fff8eb;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.6);
+  box-shadow:
+    0 8px 0 #691111,
+    0 12px 20px rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.05s ease, box-shadow 0.05s ease;
+  pointer-events: none;
+}
+
+#fire-btn.active {
+  transform: translateY(5px);
+  background: radial-gradient(circle at 50% 50%, #c92a2a, #8c1818 85%);
+  box-shadow:
+    0 3px 0 #691111,
+    0 5px 10px rgba(0, 0, 0, 0.6);
+}

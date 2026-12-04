@@ -8,9 +8,9 @@ const joinError = document.getElementById('join-error');
 
 const hudColorBadge = document.getElementById('hud-color-badge');
 const hudNickname = document.getElementById('hud-nickname');
-const hudWeaponBadge = document.getElementById('hud-weapon-badge');
 const hpFill = document.getElementById('hp-fill');
 const hpText = document.getElementById('hp-text');
+const hudWeaponBadge = document.getElementById('hud-weapon-badge');
 
 const joystickZone = document.getElementById('joystick-zone');
 const joystickBase = document.getElementById('joystick-base');
@@ -34,197 +34,203 @@ document.addEventListener('gesturestart', (e) => { e.preventDefault(); });
 joinBtn.addEventListener('click', attemptJoin);
 nicknameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') attemptJoin(); });
 
-function resetWeaponBadge() {
-    if (hudWeaponBadge) {
-        hudWeaponBadge.textContent = 'STANDARD';
-        hudWeaponBadge.style.color = '#8b949e';
-        hudWeaponBadge.style.borderColor = '#30363d';
-        hudWeaponBadge.style.background = 'rgba(22, 27, 34, 0.8)';
+function safeVibrate(ms) {
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate(ms);
+    } catch (e) {
+      // Ignore iOS / permission blocks
     }
+  }
 }
 
 function updateHpHud(hp) {
-    const clamped = Math.max(0, Math.min(100, Math.round(hp)));
-    if (hpFill) hpFill.style.width = `${clamped}%`;
-    if (hpText) hpText.textContent = `${clamped} / 100`;
+  const clamped = Math.max(0, Math.min(100, Math.round(hp)));
+  if (hpFill) {
+    hpFill.style.width = `${clamped}%`;
+    if (clamped > 50) {
+      hpFill.style.backgroundColor = '#52b788';
+    } else if (clamped > 25) {
+      hpFill.style.backgroundColor = '#e09f3e';
+    } else {
+      hpFill.style.backgroundColor = '#d62828';
+    }
+  }
+  if (hpText) {
+    hpText.textContent = `${clamped} / 100`;
+  }
+}
+
+function updateWeaponHud(weapon, weaponAmmo, rapidTimer) {
+  if (!hudWeaponBadge) return;
+  hudWeaponBadge.classList.remove('laser', 'rapid');
+
+  if (weapon === 'laser') {
+    hudWeaponBadge.textContent = `LASER [${weaponAmmo}]`;
+    hudWeaponBadge.classList.add('laser');
+  } else if (rapidTimer > 0) {
+    hudWeaponBadge.textContent = 'RAPID FIRE';
+    hudWeaponBadge.classList.add('rapid');
+  } else {
+    hudWeaponBadge.textContent = 'STANDARD';
+  }
 }
 
 function attemptJoin() {
-    const name = nicknameInput.value.trim() || 'Tanker';
-    socket.emit('player:join', { name }, (response) => {
-        if (response && response.success) {
-            playerInfo = response;
-            joinView.classList.remove('active');
-            controllerView.classList.add('active');
+  const name = nicknameInput.value.trim() || 'Tanker';
+  socket.emit('player:join', { name }, (response) => {
+    if (response && response.success) {
+      playerInfo = response;
+      joinView.classList.remove('active');
+      controllerView.classList.add('active');
 
-            hudNickname.textContent = playerInfo.name;
-            hudColorBadge.style.backgroundColor = playerInfo.color;
-            joystickBase.style.borderColor = playerInfo.color;
-            joystickKnob.style.backgroundColor = playerInfo.color;
-            fireBtn.style.backgroundColor = playerInfo.color;
-            updateHpHud(100);
-            resetWeaponBadge();
+      hudNickname.textContent = playerInfo.name;
+      hudColorBadge.style.backgroundColor = playerInfo.color;
+      joystickKnob.style.backgroundColor = playerInfo.color;
+      updateHpHud(100);
+      updateWeaponHud('normal', 0, 0);
 
-            if (inputInterval) clearInterval(inputInterval);
-            inputInterval = setInterval(() => {
-                if (!playerInfo) return;
-                socket.emit('player:input', {
-                    angle: currentAngle,
-                    throttle: currentThrottle,
-                    firing: isFiring
-                });
-            }, 33);
-        } else {
-            joinError.textContent = (response && response.error) || 'Failed to join.';
-        }
-    });
+      if (inputInterval) clearInterval(inputInterval);
+      inputInterval = setInterval(() => {
+        if (!playerInfo) return;
+        socket.emit('player:input', {
+          angle: currentAngle,
+          throttle: currentThrottle,
+          firing: isFiring
+        });
+      }, 33);
+    } else {
+      joinError.textContent = (response && response.error) || 'Failed to join.';
+    }
+  });
 }
 
 socket.on('game:started', () => {
-    updateHpHud(100);
-    resetWeaponBadge();
+  updateHpHud(100);
+  updateWeaponHud('normal', 0, 0);
 });
 
-socket.on('player:status', (data) => {
-    if (!data) return;
-    updateHpHud(data.hp);
-
-    if (hudWeaponBadge) {
-        if (data.weapon === 'laser') {
-            hudWeaponBadge.textContent = `LASER [${data.weaponAmmo}]`;
-            hudWeaponBadge.style.color = '#ff2a85';
-            hudWeaponBadge.style.borderColor = '#ff2a85';
-            hudWeaponBadge.style.background = 'rgba(255, 42, 133, 0.15)';
-        } else if (data.rapidTimer > 0) {
-            hudWeaponBadge.textContent = 'RAPID FIRE';
-            hudWeaponBadge.style.color = '#ffbe0b';
-            hudWeaponBadge.style.borderColor = '#ffbe0b';
-            hudWeaponBadge.style.background = 'rgba(255, 190, 11, 0.15)';
-        } else {
-            resetWeaponBadge();
-        }
-    }
-
-    if (data.weapon === 'laser' || data.rapidTimer > 0) {
-        if (navigator.vibrate) {
-            try {
-                navigator.vibrate(40);
-            } catch (e) {
-                // ignore vibration permission blocks
-            }
-        }
-    }
+socket.on('game:back_to_lobby', () => {
+  updateHpHud(100);
+  updateWeaponHud('normal', 0, 0);
 });
 
 socket.on('player:damaged', (data) => {
+  updateHpHud(data.hp);
+  safeVibrate(60);
+});
+
+socket.on('player:status', (data) => {
+  if (typeof data.hp === 'number') {
     updateHpHud(data.hp);
-    if (navigator.vibrate) {
-        try {
-            navigator.vibrate(60);
-        } catch (e) {
-            // ignore vibration permission blocks
-        }
-    }
+  }
+  const prevText = hudWeaponBadge ? hudWeaponBadge.textContent : 'STANDARD';
+  updateWeaponHud(data.weapon, data.weaponAmmo, data.rapidTimer);
+  const nextText = hudWeaponBadge ? hudWeaponBadge.textContent : 'STANDARD';
+
+  if (nextText !== 'STANDARD' && nextText !== prevText) {
+    safeVibrate(40);
+  }
 });
 
 joystickZone.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    if (joystickTouchId !== null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-        const touch = e.changedTouches[i];
-        const rect = joystickZone.getBoundingClientRect();
-        if (touch.clientX >= rect.left && touch.clientX <= rect.right &&
-            touch.clientY >= rect.top && touch.clientY <= rect.bottom) {
-            joystickTouchId = touch.identifier;
-            const baseRect = joystickBase.getBoundingClientRect();
-            joystickCenter = {
-                x: baseRect.left + baseRect.width / 2,
-                y: baseRect.top + baseRect.height / 2
-            };
-            updateJoystick(touch.clientX, touch.clientY);
-            break;
-        }
+  e.preventDefault();
+  if (joystickTouchId !== null) return;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const touch = e.changedTouches[i];
+    const rect = joystickZone.getBoundingClientRect();
+    if (touch.clientX >= rect.left && touch.clientX <= rect.right &&
+        touch.clientY >= rect.top && touch.clientY <= rect.bottom) {
+      joystickTouchId = touch.identifier;
+      const baseRect = joystickBase.getBoundingClientRect();
+      joystickCenter = {
+        x: baseRect.left + baseRect.width / 2,
+        y: baseRect.top + baseRect.height / 2
+      };
+      updateJoystick(touch.clientX, touch.clientY);
+      break;
     }
+  }
 }, { passive: false });
 
 joystickZone.addEventListener('touchmove', (e) => {
-    e.preventDefault();
-    if (joystickTouchId === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-        const touch = e.changedTouches[i];
-        if (touch.identifier === joystickTouchId) {
-            updateJoystick(touch.clientX, touch.clientY);
-            break;
-        }
+  e.preventDefault();
+  if (joystickTouchId === null) return;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const touch = e.changedTouches[i];
+    if (touch.identifier === joystickTouchId) {
+      updateJoystick(touch.clientX, touch.clientY);
+      break;
     }
+  }
 }, { passive: false });
 
 joystickZone.addEventListener('touchend', handleJoystickEnd, { passive: false });
 joystickZone.addEventListener('touchcancel', handleJoystickEnd, { passive: false });
 
 function handleJoystickEnd(e) {
-    e.preventDefault();
-    if (joystickTouchId === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-        const touch = e.changedTouches[i];
-        if (touch.identifier === joystickTouchId) {
-            joystickTouchId = null;
-            currentThrottle = 0;
-            joystickKnob.style.transform = 'translate(0px, 0px)';
-            break;
-        }
+  e.preventDefault();
+  if (joystickTouchId === null) return;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const touch = e.changedTouches[i];
+    if (touch.identifier === joystickTouchId) {
+      joystickTouchId = null;
+      currentThrottle = 0;
+      joystickKnob.style.transform = 'translate(0px, 0px)';
+      break;
     }
+  }
 }
 
 function updateJoystick(clientX, clientY) {
-    const maxRadius = 50;
-    const dx = clientX - joystickCenter.x;
-    const dy = clientY - joystickCenter.y;
-    const distance = Math.sqrt(dx * dx + dy * dy);
+  const maxRadius = 46;
+  const dx = clientX - joystickCenter.x;
+  const dy = clientY - joystickCenter.y;
+  const distance = Math.sqrt(dx * dx + dy * dy);
 
-    currentAngle = Math.atan2(dy, dx);
-    let kx = dx;
-    let ky = dy;
+  currentAngle = Math.atan2(dy, dx);
+  let kx = dx;
+  let ky = dy;
 
-    if (distance > maxRadius) {
-        kx = (dx / distance) * maxRadius;
-        ky = (dy / distance) * maxRadius;
-        currentThrottle = 1.0;
-    } else {
-        currentThrottle = distance / maxRadius;
-    }
-    joystickKnob.style.transform = `translate(${kx}px, ${ky}px)`;
+  if (distance > maxRadius) {
+    kx = (dx / distance) * maxRadius;
+    ky = (dy / distance) * maxRadius;
+    currentThrottle = 1.0;
+  } else {
+    currentThrottle = distance / maxRadius;
+  }
+  joystickKnob.style.transform = `translate(${kx}px, ${ky}px)`;
 }
 
 fireZone.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    if (fireTouchId !== null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-        const touch = e.changedTouches[i];
-        const rect = fireZone.getBoundingClientRect();
-        if (touch.clientX >= rect.left && touch.clientX <= rect.right &&
-            touch.clientY >= rect.top && touch.clientY <= rect.bottom) {
-            fireTouchId = touch.identifier;
-            isFiring = true;
-            fireBtn.classList.add('active');
-            break;
-        }
+  e.preventDefault();
+  if (fireTouchId !== null) return;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const touch = e.changedTouches[i];
+    const rect = fireZone.getBoundingClientRect();
+    if (touch.clientX >= rect.left && touch.clientX <= rect.right &&
+        touch.clientY >= rect.top && touch.clientY <= rect.bottom) {
+      fireTouchId = touch.identifier;
+      isFiring = true;
+      fireBtn.classList.add('active');
+      break;
     }
+  }
 }, { passive: false });
 
 fireZone.addEventListener('touchend', handleFireEnd, { passive: false });
 fireZone.addEventListener('touchcancel', handleFireEnd, { passive: false });
 
 function handleFireEnd(e) {
-    e.preventDefault();
-    if (fireTouchId === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-        const touch = e.changedTouches[i];
-        if (touch.identifier === fireTouchId) {
-            fireTouchId = null;
-            isFiring = false;
-            fireBtn.classList.remove('active');
-            break;
-        }
+  e.preventDefault();
+  if (fireTouchId === null) return;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const touch = e.changedTouches[i];
+    if (touch.identifier === fireTouchId) {
+      fireTouchId = null;
+      isFiring = false;
+      fireBtn.classList.remove('active');
+      break;
     }
+  }
 }
