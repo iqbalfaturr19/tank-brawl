@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tank Brawl! - Host Lobby</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="host-lobby-container" class="lobby-wrapper">
+        <header class="lobby-header">
+            <h1 class="game-title">Tank Brawl!</h1>
+            <p class="subtitle">PC Host Arcade Lobby</p>
+        </header>
+
+        <div class="lobby-content">
+            <div class="lobby-left">
+                <div class="qr-card">
+                    <h2>Scan to Join!</h2>
+                    <div id="qr-container">
+                        <img id="qr-code-img" src="" alt="LAN QR Code">
+                    </div>
+                    <a id="lan-url-link" href="#" target="_blank" class="lan-url">Loading LAN URL...</a>
+                </div>
+            </div>
+
+            <div class="lobby-right">
+                <div class="players-card">
+                    <h2>Participants (<span id="player-count">0</span> / 8)</h2>
+                    <div id="players-grid" class="players-grid">
+                        <!-- 8 slots populated dynamically -->
+                    </div>
+                </div>
+
+                <div class="lobby-actions">
+                    <button id="add-bot-btn" class="arcade-btn btn-secondary">+ Add Bot</button>
+                    <button id="remove-bot-btn" class="arcade-btn btn-secondary">- Remove Bot</button>
+                    <button id="start-match-btn" class="arcade-btn btn-primary" disabled>Start Match</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hidden canvas for Part 3 game loop -->
+    <canvas id="gameCanvas" style="display: none;"></canvas>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="host.js"></script>
+</body>
+</html>
+
