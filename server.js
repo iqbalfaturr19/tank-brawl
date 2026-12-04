@@ -149,13 +149,27 @@ function broadcastPlayersToHost() {
 }
 
 function getLocalIP() {
+  if (process.env.HOST_IP) return process.env.HOST_IP;
+
   const interfaces = os.networkInterfaces();
-  for (const name of Object.keys(interfaces)) {
-    for (const net of interfaces[name]) {
-      if (net.family === 'IPv4' && !net.internal) return net.address;
+  const candidates = [];
+
+  for (const [name, list] of Object.entries(interfaces)) {
+    for (const iface of list || []) {
+      // Skip IPv6, localhost, dan adapter tunnel/VPN (/32 netmask 255.255.255.255)
+      if (iface.family !== 'IPv4' || iface.internal) continue;
+      if (iface.netmask === '255.255.255.255') continue;
+
+      const isWifi = /wi-?fi|wlan|wireless/i.test(name);
+      const isPrivateLan = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(iface.address);
+      const priority = (isWifi ? 10 : 0) + (isPrivateLan ? 5 : 0);
+
+      candidates.push({ address: iface.address, priority });
     }
   }
-  return 'localhost';
+
+  candidates.sort((a, b) => b.priority - a.priority);
+  return candidates[0]?.address || '127.0.0.1';
 }
 
 server.listen(PORT, () => {
