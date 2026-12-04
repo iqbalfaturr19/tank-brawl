@@ -57,12 +57,18 @@
           <span class="legend-crate crate-repair">+</span>
           <span>Repair +40 HP</span>
         </div>
+        <div class="legend-divider"></div>
+        <div class="legend-item legend-tip">
+          <span>Magasin 5 Peluru &bull; Reload 1 per 1</span>
+        </div>
       </div>
     </div>
   </div>
 
   <!-- BATTLE ARENA SCREEN -->
   <div id="arena-container" class="arena-container" style="display: none;">
+    <canvas id="arenaOuterCanvas" class="arena-outer-canvas"></canvas>
+
     <header class="top-hud">
       <div class="hud-brand">TANK BRAWL!</div>
       <div id="scoreboard-players" class="scoreboard-players"></div>
@@ -73,8 +79,21 @@
     </header>
 
     <div class="canvas-stage">
-      <canvas id="gameCanvas" width="1040" height="640"></canvas>
-      <div id="ammo-hud-bar" class="ammo-hud-bar"></div>
+      <div class="arena-center-stack">
+        <div class="arena-board-frame">
+          <canvas id="gameCanvas" width="1040" height="640"></canvas>
+        </div>
+        <div id="ammo-hud-bar" class="ammo-hud-bar"></div>
+      </div>
+
+      <!-- Tactical Side Battle Log (otomatis muncul di layar lebar >= 1340px) -->
+      <aside class="tactical-side-feed" aria-label="Battle Log">
+        <div class="feed-header">
+          <span class="feed-dot"></span>
+          <span>COMBAT LOG</span>
+        </div>
+        <ul id="battle-log-list" class="battle-log-list"></ul>
+      </aside>
 
       <div id="round-over-banner" class="round-over-banner" style="display: none;">
         <div id="winner-title" class="winner-title">ROUND WINNER</div>

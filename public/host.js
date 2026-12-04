@@ -18,10 +18,13 @@ const gameCanvas = document.getElementById('gameCanvas');
 const ctx = gameCanvas.getContext('2d');
 const lobbyBgCanvas = document.getElementById('lobbyBgCanvas');
 const lobbyCtx = lobbyBgCanvas ? lobbyBgCanvas.getContext('2d') : null;
+const arenaOuterCanvas = document.getElementById('arenaOuterCanvas');
+const outerCtx = arenaOuterCanvas ? arenaOuterCanvas.getContext('2d') : null;
 const roundOverBanner = document.getElementById('round-over-banner');
 const winnerTitle = document.getElementById('winner-title');
 const winnerName = document.getElementById('winner-name');
 const ammoHudBar = document.getElementById('ammo-hud-bar');
+const battleLogList = document.getElementById('battle-log-list');
 
 let currentGameState = 'lobby';
 let currentMazeWalls = [];
@@ -34,6 +37,263 @@ const prevTankPositions = new Map();
 const lastTrackStampPos = new Map();
 const recentCraterStamps = [];
 const ammoCardCache = new Map();
+const prevAliveState = new Map();
+const prevWeaponState = new Map();
+
+// ============================================================================
+// COMBAT LOG HELPER
+// ============================================================================
+
+function pushBattleLog(text, accentColor = '#ffd166') {
+  if (!battleLogList) return;
+  const li = document.createElement('li');
+  li.className = 'battle-log-item';
+  li.style.borderLeftColor = accentColor;
+  li.textContent = text;
+  battleLogList.prepend(li);
+
+  while (battleLogList.children.length > 7) {
+    battleLogList.removeChild(battleLogList.lastChild);
+  }
+}
+
+function clearBattleLog() {
+  if (battleLogList) battleLogList.innerHTML = '';
+  prevAliveState.clear();
+  prevWeaponState.clear();
+}
+
+function trackSnapshotEvents(snapshot) {
+  if (!snapshot || !snapshot.tanks) return;
+
+  for (const t of snapshot.tanks) {
+    const wasAlive = prevAliveState.get(t.id);
+    if (wasAlive === true && !t.alive) {
+      pushBattleLog(`${t.name} hancur di arena!`, t.color);
+    }
+    prevAliveState.set(t.id, t.alive);
+
+    const prevState = prevWeaponState.get(t.id) || { weapon: 'normal', rapid: false };
+    const isRapid = (t.rapidTimer || 0) > 0;
+    if (t.alive) {
+      if (prevState.weapon !== 'laser' && t.weapon === 'laser') {
+        pushBattleLog(`${t.name} mengambil LASER!`, '#ff758f');
+      }
+      if (!prevState.rapid && isRapid) {
+        pushBattleLog(`${t.name} mengaktifkan RAPID FIRE!`, '#ffd166');
+      }
+    }
+    prevWeaponState.set(t.id, { weapon: t.weapon, rapid: isRapid });
+  }
+}
+
+// ============================================================================
+// OUTER FOREST PERIMETER RENDERER (AREA DI LUAR CANVAS ARENA)
+// ============================================================================
+
+const outerForestBackdrop = (() => {
+  if (!arenaOuterCanvas || !outerCtx) return null;
+
+  const buffer = document.createElement('canvas');
+  const bctx = buffer.getContext('2d');
+  let fireflies = [];
+
+  function build() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    arenaOuterCanvas.width = w;
+    arenaOuterCanvas.height = h;
+    buffer.width = w;
+    buffer.height = h;
+
+    // 1. Deep forest floor base
+    const bgGrad = bctx.createRadialGradient(w * 0.5, h * 0.48, 120, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+    bgGrad.addColorStop(0, '#374422');
+    bgGrad.addColorStop(0.55, '#273118');
+    bgGrad.addColorStop(1, '#161d0d');
+    bctx.fillStyle = bgGrad;
+    bctx.fillRect(0, 0, w, h);
+
+    // 2. Subtle woodland moss & grass patches
+    for (let i = 0; i < 95; i++) {
+      const px = Math.random() * w;
+      const py = Math.random() * h;
+      const rx = 38 + Math.random() * 68;
+      const ry = rx * (0.55 + Math.random() * 0.35);
+      bctx.fillStyle = i % 2 === 0 ? 'rgba(64, 80, 38, 0.32)' : 'rgba(24, 32, 14, 0.35)';
+      bctx.beginPath();
+      bctx.ellipse(px, py, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
+      bctx.fill();
+    }
+
+    // 3. Dirt perimeter supply paths & tank tread marks leading to arena
+    bctx.save();
+    bctx.strokeStyle = 'rgba(130, 108, 66, 0.18)';
+    bctx.lineWidth = 44;
+    bctx.lineCap = 'round';
+    bctx.beginPath();
+    bctx.moveTo(0, h * 0.5);
+    bctx.lineTo(w, h * 0.5);
+    bctx.moveTo(w * 0.5, 0);
+    bctx.lineTo(w * 0.5, h);
+    bctx.stroke();
+
+    // Tread tracks along horizontal & vertical camp roads
+    bctx.fillStyle = 'rgba(20, 24, 12, 0.25)';
+    for (let tx = 12; tx < w; tx += 14) {
+      bctx.fillRect(tx, h * 0.5 - 14, 6, 4);
+      bctx.fillRect(tx, h * 0.5 + 10, 6, 4);
+    }
+    for (let ty = 12; ty < h; ty += 14) {
+      bctx.fillRect(w * 0.5 - 14, ty, 4, 6);
+      bctx.fillRect(w * 0.5 + 10, ty, 4, 6);
+    }
+    bctx.restore();
+
+    // 4. Outer perimeter sandbag bunkers & supply crates near screen edges
+    const edgeBunkers = [
+      { x: 56, y: h * 0.26, horiz: false },
+      { x: 56, y: h * 0.74, horiz: false },
+      { x: w - 56, y: h * 0.26, horiz: false },
+      { x: w - 56, y: h * 0.74, horiz: false }
+    ];
+    for (const bk of edgeBunkers) {
+      for (let k = -1; k <= 1; k++) {
+        const bx = bk.x;
+        const by = bk.y + k * 22;
+        bctx.fillStyle = 'rgba(14, 18, 9, 0.45)';
+        bctx.beginPath();
+        bctx.roundRect(bx - 6, by - 8, 16, 20, 4);
+        bctx.fill();
+
+        bctx.fillStyle = '#8b7143';
+        bctx.strokeStyle = '#241c10';
+        bctx.lineWidth = 1.5;
+        bctx.beginPath();
+        bctx.roundRect(bx - 8, by - 11, 16, 20, 4);
+        bctx.fill();
+        bctx.stroke();
+      }
+    }
+
+    // 5. Dense perimeter pine/oak canopies framing the screen border
+    const safeHalfW = Math.min(w * 0.42, 545);
+    const safeHalfH = Math.min(h * 0.43, 355);
+    const trees = [];
+
+    for (let attempt = 0; attempt < 260; attempt++) {
+      const tx = Math.random() * w;
+      const ty = Math.random() * h;
+
+      // Keep center arena zone clear so trees frame the outer edges
+      if (Math.abs(tx - w * 0.5) < safeHalfW && Math.abs(ty - h * 0.5) < safeHalfH) {
+        continue;
+      }
+
+      const scale = 1.05 + Math.random() * 0.65;
+      const r = 34 * scale;
+      if (trees.some(other => Math.hypot(other.x - tx, other.y - ty) < r + other.r - 12)) {
+        continue;
+      }
+      trees.push({ x: tx, y: ty, scale, r });
+    }
+
+    // Sort top-to-bottom for natural canopy overlap
+    trees.sort((a, b) => a.y - b.y);
+
+    for (const tr of trees) {
+      bctx.save();
+      bctx.translate(tr.x, tr.y);
+      bctx.scale(tr.scale, tr.scale);
+
+      // Ground shadow
+      bctx.fillStyle = 'rgba(12, 16, 8, 0.42)';
+      bctx.beginPath();
+      bctx.ellipse(8, 12, 28, 20, 0.15, 0, Math.PI * 2);
+      bctx.fill();
+
+      // Base dark foliage
+      bctx.fillStyle = '#234419';
+      bctx.strokeStyle = '#11220b';
+      bctx.lineWidth = 2;
+      bctx.beginPath();
+      bctx.arc(0, 0, 24, 0, Math.PI * 2);
+      bctx.arc(-14, 5, 15, 0, Math.PI * 2);
+      bctx.arc(14, 5, 15, 0, Math.PI * 2);
+      bctx.arc(0, -12, 16, 0, Math.PI * 2);
+      bctx.fill();
+      bctx.stroke();
+
+      // Mid leaf highlight
+      bctx.fillStyle = '#336124';
+      bctx.beginPath();
+      bctx.arc(-3, -3, 18, 0, Math.PI * 2);
+      bctx.arc(-11, 3, 10, 0, Math.PI * 2);
+      bctx.arc(11, 2, 10, 0, Math.PI * 2);
+      bctx.fill();
+
+      // Top rim highlight
+      bctx.fillStyle = '#478033';
+      bctx.beginPath();
+      bctx.arc(-6, -8, 10, 0, Math.PI * 2);
+      bctx.fill();
+
+      bctx.restore();
+    }
+
+    // 6. Subtle tactical grid & corner vignette
+    bctx.strokeStyle = 'rgba(195, 214, 150, 0.035)';
+    bctx.lineWidth = 1;
+    for (let gx = 0; gx <= w; gx += 80) {
+      bctx.beginPath();
+      bctx.moveTo(gx, 0);
+      bctx.lineTo(gx, h);
+      bctx.stroke();
+    }
+    for (let gy = 0; gy <= h; gy += 80) {
+      bctx.beginPath();
+      bctx.moveTo(0, gy);
+      bctx.lineTo(w, gy);
+      bctx.stroke();
+    }
+
+    // Rebuild ambient forest fireflies/spores
+    fireflies = Array.from({ length: 28 }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 1.3 + Math.random() * 1.8,
+      speedX: (Math.random() - 0.5) * 14,
+      speedY: -5 - Math.random() * 10,
+      phase: Math.random() * Math.PI * 2
+    }));
+  }
+
+  function render(dt, time) {
+    const w = arenaOuterCanvas.width;
+    const h = arenaOuterCanvas.height;
+    outerCtx.drawImage(buffer, 0, 0);
+
+    for (const f of fireflies) {
+      f.x += f.speedX * dt;
+      f.y += f.speedY * dt;
+      if (f.y < -10) f.y = h + 10;
+      if (f.x < -10) f.x = w + 10;
+      if (f.x > w + 10) f.x = -10;
+
+      const glow = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(time * 2.4 + f.phase));
+      outerCtx.save();
+      outerCtx.fillStyle = `rgba(255, 232, 133, ${glow.toFixed(2)})`;
+      outerCtx.beginPath();
+      outerCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      outerCtx.fill();
+      outerCtx.restore();
+    }
+  }
+
+  build();
+  window.addEventListener('resize', build);
+  return { build, render };
+})();
 
 // ============================================================================
 // WEB AUDIO API SYNTH SFX
@@ -272,11 +532,9 @@ function buildTerrainBuffer(targetCanvas, walls) {
   const w = targetCanvas.width;
   const h = targetCanvas.height;
 
-  // 1. Rich olive-green battlefield grass base
   fctx.fillStyle = '#849948';
   fctx.fillRect(0, 0, w, h);
 
-  // Random multi-tone grass patches
   for (let i = 0; i < 80; i++) {
     const px = 40 + Math.random() * (w - 80);
     const py = 40 + Math.random() * (h - 80);
@@ -288,7 +546,6 @@ function buildTerrainBuffer(targetCanvas, walls) {
     fctx.fill();
   }
 
-  // 2. Procedural Curved Dirt Road & Non-Overlapping Sandy Clearings
   fctx.save();
   fctx.lineCap = 'round';
   fctx.lineJoin = 'round';
@@ -361,7 +618,6 @@ function buildTerrainBuffer(targetCanvas, walls) {
     );
   }
 
-  // Place clean, non-overlapping sandy clearings
   const placedClearings = [];
   const targetClearings =
     terrainMode === 3
@@ -409,7 +665,6 @@ function buildTerrainBuffer(targetCanvas, walls) {
     fctx.fill();
   }
 
-  // Random pebbles & gravel speckles
   for (let k = 0; k < 170; k++) {
     const gx = Math.random() * w;
     const gy = Math.random() * h;
@@ -418,7 +673,6 @@ function buildTerrainBuffer(targetCanvas, walls) {
   }
   fctx.restore();
 
-  // 3. Random grass blades & tiny wildflowers
   for (let i = 0; i < 400; i++) {
     const gx = Math.random() * w;
     const gy = Math.random() * h;
@@ -431,7 +685,6 @@ function buildTerrainBuffer(targetCanvas, walls) {
     }
   }
 
-  // 4. Perimeter forest-edge vignette shading
   const edgeGradTop = fctx.createLinearGradient(0, 0, 0, 36);
   edgeGradTop.addColorStop(0, 'rgba(34, 46, 16, 0.36)');
   edgeGradTop.addColorStop(1, 'rgba(34, 46, 16, 0)');
@@ -444,7 +697,6 @@ function buildTerrainBuffer(targetCanvas, walls) {
   fctx.fillStyle = edgeGradBot;
   fctx.fillRect(0, h - 36, w, 36);
 
-  // Subtle tactical grid guide lines
   fctx.strokeStyle = 'rgba(42, 54, 18, 0.07)';
   fctx.lineWidth = 1;
   for (let x = 0; x <= w; x += 80) {
@@ -460,7 +712,6 @@ function buildTerrainBuffer(targetCanvas, walls) {
     fctx.stroke();
   }
 
-  // 5. Procedurally Scatter Trees, Bushes & Rocks Strictly in Clear Grass Pockets
   const generatedProps = [];
   const targetProps = Math.round((w * h) / 34000);
   let attempts = 0;
@@ -651,7 +902,10 @@ socket.on('game:started', (data) => {
   currentMazeWalls = data.mazeWalls || [];
   rebuildFieldTerrain(currentMazeWalls);
   clearBattleMarks();
+  clearBattleLog();
+  pushBattleLog('Pertempuran dimulai!', '#80ed99');
   setGameStateUI('playing');
+  if (outerForestBackdrop) outerForestBackdrop.build();
 });
 
 socket.on('game:round_over', (data) => {
@@ -660,6 +914,10 @@ socket.on('game:round_over', (data) => {
     winnerName.textContent = data.roundWinner.name;
     winnerName.style.color = data.roundWinner.color;
     roundOverBanner.style.display = 'block';
+    pushBattleLog(
+      data.roundWinner.name === 'DRAW' ? 'Ronde berakhir seri!' : `${data.roundWinner.name} menang ronde ini!`,
+      data.roundWinner.color
+    );
   }
   updateScoreboardScores(data.players);
 });
@@ -683,6 +941,7 @@ socket.on('game:snapshot', (snapshot) => {
     roundOverBanner.style.display = 'none';
   }
   updateAmmoHud(snapshot.tanks);
+  trackSnapshotEvents(snapshot);
 });
 
 function setGameStateUI(state) {
@@ -1574,7 +1833,6 @@ const lobbyDemo = (() => {
       return;
     }
 
-    // Update demo tanks
     for (const t of tanks) {
       if (!t.alive) {
         t.respawnTimer -= dt;
@@ -1596,7 +1854,6 @@ const lobbyDemo = (() => {
         t.recoilOffset = Math.max(0, t.recoilOffset - 28 * dt);
       }
 
-      // Wander & steer away from walls
       t.dirTimer -= dt;
       const aheadX = t.x + Math.cos(t.wanderAngle) * 52;
       const aheadY = t.y + Math.sin(t.wanderAngle) * 52;
@@ -1616,7 +1873,6 @@ const lobbyDemo = (() => {
 
       stampTreadTracksTo(mCtx, t, trackMap);
 
-      // Aim at nearest demo enemy
       let target = null;
       let bestDist = Infinity;
       for (const other of tanks) {
@@ -1656,7 +1912,6 @@ const lobbyDemo = (() => {
       }
     }
 
-    // Update demo shells
     for (let i = shells.length - 1; i >= 0; i--) {
       const b = shells[i];
       b.life -= dt;
@@ -1790,6 +2045,10 @@ function renderGame() {
     }
     requestAnimationFrame(renderGame);
     return;
+  }
+
+  if (outerForestBackdrop) {
+    outerForestBackdrop.render(dt, animTime);
   }
 
   ctx.save();
