@@ -41,6 +41,23 @@
         </div>
     </div>
 
+    <!-- Arena Container & Scoreboard for Part 3 Match -->
+    <div id="arena-container" style="display: none;">
+        <header class="scoreboard-bar">
+            <div id="scoreboard-players" class="scoreboard-players">
+                <!-- Populated dynamically with scores -->
+            </div>
+            <button id="lobby-btn" class="arcade-btn btn-secondary lobby-btn">Lobby</button>
+        </header>
+
+        <div class="canvas-wrapper">
+            <canvas id="gameCanvas" width="1040" height="640"></canvas>
+            <div id="round-over-banner" class="round-over-banner" style="display: none;">
+                <h2 id="winner-title">ROUND WINNER</h2>
+                <p id="winner-name">Cyan Tank</p>
+            </div>
+        </div>
+    </div>
     <!-- Hidden canvas for Part 3 game loop -->
     <canvas id="gameCanvas" style="display: none;"></canvas>
 

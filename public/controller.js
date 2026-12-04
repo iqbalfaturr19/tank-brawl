@@ -8,6 +8,8 @@ const joinError = document.getElementById('join-error');
 
 const hudColorBadge = document.getElementById('hud-color-badge');
 const hudNickname = document.getElementById('hud-nickname');
+const hpFill = document.getElementById('hp-fill');
+const hpText = document.getElementById('hp-text');
 
 const joystickZone = document.getElementById('joystick-zone');
 const joystickBase = document.getElementById('joystick-base');
@@ -17,6 +19,7 @@ const fireZone = document.getElementById('fire-zone');
 const fireBtn = document.getElementById('fire-btn');
 
 let playerInfo = null;
+let inputInterval = null;
 let joystickTouchId = null;
 let joystickCenter = { x: 0, y: 0 };
 let currentAngle = 0;
@@ -29,6 +32,12 @@ document.addEventListener('gesturestart', (e) => { e.preventDefault(); });
 
 joinBtn.addEventListener('click', attemptJoin);
 nicknameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') attemptJoin(); });
+
+function updateHpHud(hp) {
+    const clamped = Math.max(0, Math.min(100, Math.round(hp)));
+    if (hpFill) hpFill.style.width = `${clamped}%`;
+    if (hpText) hpText.textContent = `${clamped} / 100`;
+}
 
 function attemptJoin() {
     const name = nicknameInput.value.trim() || 'Tanker';
@@ -43,16 +52,37 @@ function attemptJoin() {
             joystickBase.style.borderColor = playerInfo.color;
             joystickKnob.style.backgroundColor = playerInfo.color;
             fireBtn.style.backgroundColor = playerInfo.color;
+            updateHpHud(100);
 
-            setInterval(() => {
+            if (inputInterval) clearInterval(inputInterval);
+            inputInterval = setInterval(() => {
                 if (!playerInfo) return;
-                socket.emit('player:input', { angle: currentAngle, throttle: currentThrottle, firing: isFiring });
+                socket.emit('player:input', {
+                    angle: currentAngle,
+                    throttle: currentThrottle,
+                    firing: isFiring
+                });
             }, 33);
         } else {
             joinError.textContent = (response && response.error) || 'Failed to join.';
         }
     });
 }
+
+socket.on('game:started', () => {
+    updateHpHud(100);
+});
+
+socket.on('player:damaged', (data) => {
+    updateHpHud(data.hp);
+    if (navigator.vibrate) {
+        try {
+            navigator.vibrate(60);
+        } catch (e) {
+            // ignore vibration permission blocks
+        }
+    }
+});
 
 joystickZone.addEventListener('touchstart', (e) => {
     e.preventDefault();
@@ -64,7 +94,10 @@ joystickZone.addEventListener('touchstart', (e) => {
             touch.clientY >= rect.top && touch.clientY <= rect.bottom) {
             joystickTouchId = touch.identifier;
             const baseRect = joystickBase.getBoundingClientRect();
-            joystickCenter = { x: baseRect.left + baseRect.width / 2, y: baseRect.top + baseRect.height / 2 };
+            joystickCenter = {
+                x: baseRect.left + baseRect.width / 2,
+                y: baseRect.top + baseRect.height / 2
+            };
             updateJoystick(touch.clientX, touch.clientY);
             break;
         }
@@ -94,7 +127,7 @@ function handleJoystickEnd(e) {
         if (touch.identifier === joystickTouchId) {
             joystickTouchId = null;
             currentThrottle = 0;
-            joystickKnob.style.transform = `translate(0px, 0px)`;
+            joystickKnob.style.transform = 'translate(0px, 0px)';
             break;
         }
     }
@@ -107,7 +140,8 @@ function updateJoystick(clientX, clientY) {
     const distance = Math.sqrt(dx * dx + dy * dy);
 
     currentAngle = Math.atan2(dy, dx);
-    let kx = dx, ky = dy;
+    let kx = dx;
+    let ky = dy;
 
     if (distance > maxRadius) {
         kx = (dx / distance) * maxRadius;
@@ -151,4 +185,3 @@ function handleFireEnd(e) {
         }
     }
 }
-

@@ -233,6 +233,118 @@ body {
 
 .btn-secondary {
 /* ================================================= */
+/* ARENA SCREEN & SCOREBOARD STYLES                  */
+/* ================================================= */
+
+#arena-container {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+    background: #0d1117;
+}
+
+.scoreboard-bar {
+    height: 60px;
+    background: #161b22;
+    border-bottom: 2px solid #30363d;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 1.5rem;
+}
+
+.scoreboard-players {
+    display: flex;
+    gap: 1.5rem;
+    align-items: center;
+    overflow-x: auto;
+}
+
+.score-card {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: rgba(13, 17, 23, 0.7);
+    border: 1px solid #30363d;
+    padding: 0.4rem 0.8rem;
+    border-radius: 8px;
+}
+
+.score-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+}
+
+.score-name {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #e6edf3;
+}
+
+.score-pts {
+    font-size: 0.95rem;
+    font-weight: 900;
+    color: #00f5d4;
+    margin-left: 0.25rem;
+}
+
+.lobby-btn {
+    padding: 0.5rem 1.2rem;
+    font-size: 0.9rem;
+    letter-spacing: 1px;
+}
+
+.canvas-wrapper {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    background: #080a0f;
+    overflow: hidden;
+}
+
+#gameCanvas {
+    background: #0d1117;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
+    border: 2px solid #30363d;
+    border-radius: 4px;
+    max-width: 100%;
+    max-height: 100%;
+}
+
+.round-over-banner {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(13, 17, 23, 0.95);
+    border: 3px solid #00f5d4;
+    padding: 2.5rem 4rem;
+    border-radius: 16px;
+    text-align: center;
+    box-shadow: 0 0 50px rgba(0, 245, 212, 0.4);
+    z-index: 100;
+}
+
+.round-over-banner h2 {
+    font-size: 2.5rem;
+    color: #00f5d4;
+    text-transform: uppercase;
+    letter-spacing: 4px;
+    margin-bottom: 0.5rem;
+}
+
+.round-over-banner p {
+    font-size: 1.8rem;
+    font-weight: 700;
+    color: #e6edf3;
+    letter-spacing: 2px;
+}
+
+/* ================================================= */
 /* MOBILE CONTROLLER STYLES (`controller.html`)      */
 /* ================================================= */
 
