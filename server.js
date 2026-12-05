@@ -1141,9 +1141,19 @@ io.on('connection', (socket) => {
 // START SERVER
 // ============================================================================
 
-initJoinInfo().then(() => {
-  server.listen(PORT, () => {
-    console.log(`Tank Brawl server running on http://localhost:${PORT}`);
-    console.log(`Mobile controller URL: ${joinUrlCache}`);
-  });
-});
+async function initJoinInfo() {
+  const baseUrl = process.env.PUBLIC_URL
+    ? process.env.PUBLIC_URL.replace(/\/$/, '')
+    : `http://${getLocalIpAddress()}:${PORT}`;
+
+  joinUrlCache = `${baseUrl}/controller`;
+  try {
+    qrDataUrlCache = await QRCode.toDataURL(joinUrlCache, {
+      margin: 1,
+      width: 220,
+      color: { dark: '#181d11', light: '#f4ebd9' }
+    });
+  } catch (err) {
+    console.error('QR generation failed:', err);
+  }
+}
