@@ -1157,3 +1157,9 @@ async function initJoinInfo() {
     console.error('QR generation failed:', err);
   }
 }
+initJoinInfo().then(() => {
+  server.listen(PORT, () => {
+    console.log(`Tank Brawl server running on http://localhost:${PORT}`);
+    console.log(`Mobile controller URL: ${joinUrlCache}`);
+  });
+});
