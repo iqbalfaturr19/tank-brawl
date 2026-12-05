@@ -299,9 +299,30 @@ const outerForestBackdrop = (() => {
 // WEB AUDIO API SYNTH SFX
 // ============================================================================
 
+// ============================================================================
+// WEB AUDIO API SYNTH SFX & BGM
+// ============================================================================
+
 const SoundFX = (() => {
   let audioCtx = null;
   let enabled = true;
+  let bgmTimer = null;
+  let bgmStep = 0;
+  let desiredMode = 'lobby'; // 'lobby' | 'none'
+
+  const LOBBY_BASS = [
+    110.00, 110.00, 130.81, 146.83,
+    110.00, 110.00, 164.81, 146.83,
+    98.00,  98.00,  123.47, 130.81,
+    110.00, 130.81, 146.83, 164.81
+  ];
+
+  const LOBBY_LEAD = [
+    440.00, 0,      523.25, 587.33,
+    659.25, 0,      587.33, 523.25,
+    392.00, 0,      493.88, 523.25,
+    440.00, 0,      329.63, 0
+  ];
 
   function ensureContext() {
     if (!audioCtx) {
@@ -314,13 +335,162 @@ const SoundFX = (() => {
     return audioCtx;
   }
 
+  function scheduleLobbyStep() {
+    if (!enabled || desiredMode !== 'lobby') return;
+    const ac = ensureContext();
+    if (!ac || ac.state !== 'running') return;
+
+    const now = ac.currentTime;
+    const stepIdx = bgmStep % LOBBY_BASS.length;
+
+    // 1. Tactical marching bass pulse
+    const bassFreq = LOBBY_BASS[stepIdx];
+    if (bassFreq > 0) {
+      const osc = ac.createOscillator();
+      const filter = ac.createBiquadFilter();
+      const gain = ac.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(bassFreq, now);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(340, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.065, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    }
+
+    // 2. Subtle military radio synth motif
+    const leadFreq = LOBBY_LEAD[stepIdx];
+    if (leadFreq > 0) {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(leadFreq, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.032, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.29);
+    }
+
+    // 3. Soft snare/hat tick on off-beats
+    if (stepIdx % 2 === 1) {
+      const bufSize = Math.floor(ac.sampleRate * 0.045);
+      const buf = ac.createBuffer(1, bufSize, ac.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+      }
+
+      const noise = ac.createBufferSource();
+      noise.buffer = buf;
+
+      const hp = ac.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(1800, now);
+
+      const gain = ac.createGain();
+      gain.gain.setValueAtTime(stepIdx % 4 === 3 ? 0.024 : 0.012, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+      noise.connect(hp);
+      hp.connect(gain);
+      gain.connect(ac.destination);
+      noise.start(now);
+    }
+
+    bgmStep += 1;
+  }
+
+  function startLobbyBgm() {
+    desiredMode = 'lobby';
+    if (!enabled || bgmTimer) return;
+    ensureContext();
+    bgmTimer = setInterval(scheduleLobbyStep, 280);
+  }
+
+  function stopBgm() {
+    desiredMode = 'none';
+    if (bgmTimer) {
+      clearInterval(bgmTimer);
+      bgmTimer = null;
+    }
+  }
+
+  function playVictoryFanfare(isDraw = false) {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+
+    const now = ac.currentTime;
+    const notes = isDraw
+      ? [
+          { freq: 392.00, time: 0.00, dur: 0.16 },
+          { freq: 349.23, time: 0.18, dur: 0.16 },
+          { freq: 329.63, time: 0.36, dur: 0.38 }
+        ]
+      : [
+          { freq: 523.25, time: 0.00, dur: 0.13 }, // C5
+          { freq: 659.25, time: 0.13, dur: 0.13 }, // E5
+          { freq: 783.99, time: 0.26, dur: 0.13 }, // G5
+          { freq: 1046.50, time: 0.40, dur: 0.46 } // C6
+        ];
+
+    for (const n of notes) {
+      const osc = ac.createOscillator();
+      const filter = ac.createBiquadFilter();
+      const gain = ac.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(n.freq, now + n.time);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2200, now + n.time);
+
+      gain.gain.setValueAtTime(0.001, now + n.time);
+      gain.gain.linearRampToValueAtTime(0.11, now + n.time + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + n.time + n.dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ac.destination);
+
+      osc.start(now + n.time);
+      osc.stop(now + n.time + n.dur + 0.02);
+    }
+  }
+
   function unlock() {
     ensureContext();
+    if (enabled && desiredMode === 'lobby' && !bgmTimer) {
+      bgmTimer = setInterval(scheduleLobbyStep, 280);
+    }
   }
 
   function toggle() {
     enabled = !enabled;
     ensureContext();
+    if (!enabled) {
+      if (bgmTimer) {
+        clearInterval(bgmTimer);
+        bgmTimer = null;
+      }
+    } else if (desiredMode === 'lobby' && !bgmTimer) {
+      bgmTimer = setInterval(scheduleLobbyStep, 280);
+    }
     return enabled;
   }
 
@@ -419,7 +589,7 @@ const SoundFX = (() => {
     }
   }
 
-  return { unlock, toggle, play };
+  return { unlock, toggle, play, startLobbyBgm, stopBgm, playVictoryFanfare };
 })();
 
 window.addEventListener('pointerdown', () => SoundFX.unlock(), { once: true });
@@ -910,12 +1080,14 @@ socket.on('game:started', (data) => {
 
 socket.on('game:round_over', (data) => {
   if (data.roundWinner) {
-    winnerTitle.textContent = data.roundWinner.name === 'DRAW' ? 'ROUND DRAW' : 'ROUND WINNER';
+    const isDraw = data.roundWinner.name === 'DRAW';
+    winnerTitle.textContent = isDraw ? 'ROUND DRAW' : 'ROUND WINNER';
     winnerName.textContent = data.roundWinner.name;
     winnerName.style.color = data.roundWinner.color;
     roundOverBanner.style.display = 'block';
+    SoundFX.playVictoryFanfare(isDraw);
     pushBattleLog(
-      data.roundWinner.name === 'DRAW' ? 'Ronde berakhir seri!' : `${data.roundWinner.name} menang ronde ini!`,
+      isDraw ? 'Ronde berakhir seri!' : `${data.roundWinner.name} menang ronde ini!`,
       data.roundWinner.color
     );
   }
@@ -947,12 +1119,14 @@ socket.on('game:snapshot', (snapshot) => {
 function setGameStateUI(state) {
   currentGameState = state;
   if (state === 'playing' || state === 'round_over') {
+    SoundFX.stopBgm();
     hostLobbyContainer.style.display = 'none';
     arenaContainer.style.display = 'flex';
   } else {
     arenaContainer.style.display = 'none';
     hostLobbyContainer.style.display = 'flex';
     roundOverBanner.style.display = 'none';
+    SoundFX.startLobbyBgm();
   }
 }
 

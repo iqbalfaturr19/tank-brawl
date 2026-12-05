@@ -6,6 +6,72 @@ const nicknameInput = document.getElementById('nickname-input');
 const joinBtn = document.getElementById('join-btn');
 const joinError = document.getElementById('join-error');
 
+const colorPickerGrid = document.getElementById('color-picker-grid');
+
+const DEFAULT_PALETTE = [
+  '#06d6a0', '#ef476f', '#3a86ff', '#ffd166',
+  '#9b5de5', '#f77f00', '#00bbf9', '#8ac926'
+];
+let availablePalette = [...DEFAULT_PALETTE];
+let takenColors = new Set();
+let selectedColor = DEFAULT_PALETTE[0];
+
+function renderColorPicker() {
+  if (!colorPickerGrid) return;
+
+  // Kalau warna yang sedang dipilih tiba-tiba diambil orang lain, pindah ke yang kosong
+  if (takenColors.has(selectedColor.toLowerCase())) {
+    const firstFree = availablePalette.find(c => !takenColors.has(c.toLowerCase()));
+    selectedColor = firstFree || '';
+  }
+
+  colorPickerGrid.innerHTML = '';
+  availablePalette.forEach((hex) => {
+    const isTaken = takenColors.has(hex.toLowerCase());
+    const isSelected = !isTaken && selectedColor.toLowerCase() === hex.toLowerCase();
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'color-swatch-btn';
+    btn.style.backgroundColor = hex;
+    if (isTaken) {
+      btn.classList.add('taken');
+      btn.disabled = true;
+    }
+    if (isSelected) {
+      btn.classList.add('selected');
+    }
+
+    btn.addEventListener('click', () => {
+      if (isTaken) return;
+      selectedColor = hex;
+      joinError.textContent = '';
+      renderColorPicker();
+    });
+
+    colorPickerGrid.appendChild(btn);
+  });
+
+  if (joinBtn) {
+    joinBtn.style.backgroundColor = selectedColor || '#ffd166';
+  }
+}
+
+socket.on('lobby:colors', (data) => {
+  if (data && Array.isArray(data.palette) && data.palette.length > 0) {
+    availablePalette = data.palette;
+  }
+  const usedList = (data && Array.isArray(data.used)) ? data.used : [];
+  takenColors = new Set(
+    usedList
+      .filter(u => u.id !== socket.id)
+      .map(u => String(u.color).toLowerCase())
+  );
+  renderColorPicker();
+});
+
+renderColorPicker();
+
 const hudColorBadge = document.getElementById('hud-color-badge');
 const hudNickname = document.getElementById('hud-nickname');
 const hpFill = document.getElementById('hp-fill');
@@ -78,7 +144,7 @@ function updateWeaponHud(weapon, weaponAmmo, rapidTimer) {
 
 function attemptJoin() {
   const name = nicknameInput.value.trim() || 'Tanker';
-  socket.emit('player:join', { name }, (response) => {
+  socket.emit('player:join', { name, color: selectedColor }, (response) => {
     if (response && response.success) {
       playerInfo = response;
       joinView.classList.remove('active');

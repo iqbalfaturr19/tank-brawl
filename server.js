@@ -300,12 +300,21 @@ function getAvailableColor() {
   return TANK_COLORS[players.size % TANK_COLORS.length];
 }
 
-function createTankUnit({ id, name, isBot }) {
+function createTankUnit({ id, name, isBot, preferredColor }) {
+  const used = new Set(Array.from(players.values()).map(p => p.color.toLowerCase()));
+  const normalizedPref = (preferredColor || '').toLowerCase();
+  const matchedPalette = TANK_COLORS.find(c => c.toLowerCase() === normalizedPref);
+
+  const chosenColor =
+    matchedPalette && !used.has(matchedPalette.toLowerCase())
+      ? matchedPalette
+      : getAvailableColor();
+
   return {
     id,
     name,
     isBot,
-    color: getAvailableColor(),
+    color: chosenColor,
     score: 0,
     x: ARENA_WIDTH / 2,
     y: ARENA_HEIGHT / 2,
@@ -346,6 +355,13 @@ function getLobbyPlayersPayload() {
     color: p.color,
     isBot: p.isBot,
     score: p.score
+  }));
+}
+
+function getUsedColorsPayload() {
+  return Array.from(players.values()).map(p => ({
+    id: p.id,
+    color: p.color
   }));
 }
 
@@ -942,6 +958,8 @@ setInterval(() => {
 // ============================================================================
 
 io.on('connection', (socket) => {
+  io.emit('lobby:colors', { palette: TANK_COLORS, used: getUsedColorsPayload() });
+
   // Host PC events
   socket.on('host:join', () => {
     socket.emit('host:joined', {
@@ -966,6 +984,7 @@ io.on('connection', (socket) => {
     });
     players.set(botId, bot);
     io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+    io.emit('lobby:colors', { palette: TANK_COLORS, used: getUsedColorsPayload() });
   });
 
   socket.on('host:remove_bot', () => {
@@ -976,6 +995,7 @@ io.on('connection', (socket) => {
     players.delete(lastBot.id);
     if (bots.length === 1) botCounter = 0;
     io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+    io.emit('lobby:colors', { palette: TANK_COLORS, used: getUsedColorsPayload() });
   });
 
   socket.on('host:start_match', () => {
@@ -1000,17 +1020,40 @@ io.on('connection', (socket) => {
 
     const rawName = (data && typeof data.name === 'string') ? data.name.trim() : '';
     const cleanName = rawName.slice(0, 14) || `Tank ${players.size + 1}`;
+    const requestedColor = (data && typeof data.color === 'string') ? data.color.trim().toLowerCase() : '';
+
+    const usedByOthers = new Set(
+      Array.from(players.values())
+        .filter(p => p.id !== socket.id)
+        .map(p => p.color.toLowerCase())
+    );
+
+    if (requestedColor && usedByOthers.has(requestedColor)) {
+      const errPayload = {
+        ok: false,
+        success: false,
+        error: 'Warna sudah dipakai unit lain, pilih warna lain.',
+        message: 'Warna sudah dipakai unit lain, pilih warna lain.'
+      };
+      if (typeof callback === 'function') callback(errPayload);
+      return;
+    }
 
     let player = players.get(socket.id);
     if (!player) {
       player = createTankUnit({
         id: socket.id,
         name: cleanName,
-        isBot: false
+        isBot: false,
+        preferredColor: requestedColor
       });
       players.set(socket.id, player);
     } else {
       player.name = cleanName;
+      const matchedPalette = TANK_COLORS.find(c => c.toLowerCase() === requestedColor);
+      if (matchedPalette) {
+        player.color = matchedPalette;
+      }
     }
 
     const playerSummary = {
@@ -1032,6 +1075,7 @@ io.on('connection', (socket) => {
     if (typeof callback === 'function') callback(joinedInfo);
 
     io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+    io.emit('lobby:colors', { palette: TANK_COLORS, used: getUsedColorsPayload() });
   });
 
   socket.on('player:input', (data) => {
@@ -1084,6 +1128,7 @@ io.on('connection', (socket) => {
     if (players.has(socket.id)) {
       players.delete(socket.id);
       io.emit('host:update_players', { players: getLobbyPlayersPayload() });
+      io.emit('lobby:colors', { palette: TANK_COLORS, used: getUsedColorsPayload() });
 
       if (gameState === 'playing') {
         checkRoundEndCondition();
